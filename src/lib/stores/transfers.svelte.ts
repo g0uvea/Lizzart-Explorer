@@ -60,6 +60,7 @@ export interface TransferItem {
 	speedHistory: number[];
 	stableStreak: number;
 	instabilityCooldown: number;
+	autoRetryable?: boolean;
 	abortController?: AbortController;
 	onComplete?: () => void;
 }
@@ -105,6 +106,31 @@ class TransferManager {
 	minimized = $state(false);
 	maxConcurrent = $state(2);
 	private restoredOnce = false;
+
+	constructor() {
+		if (typeof window !== 'undefined') {
+			window.addEventListener('online', () => {
+				this.resumeNetworkErrors();
+			});
+		}
+	}
+
+	private resumeNetworkErrors() {
+		let resumedAny = false;
+		for (const item of this.items) {
+			if (item.status === 'error' && item.autoRetryable) {
+				if (item.kind === 'upload' && !item.file) continue;
+				item.autoRetryable = false;
+				item.errorMessage = undefined;
+				item.status = 'queued';
+				resumedAny = true;
+			}
+		}
+		if (resumedAny) {
+			toast.info('Conexão restabelecida — retomando transferências automaticamente.');
+			this.pumpQueue();
+		}
+	}
 
 	applyClientPerfConfig(cfg: PerformanceClientConfig | null | undefined) {
 		if (!cfg) return;
@@ -558,12 +584,13 @@ class TransferManager {
 					this.updateAdaptiveChunk(item, 0, true);
 					if (retries > 8) {
 						item.status = 'error';
+						item.autoRetryable = true;
 						item.errorMessage =
 							err instanceof Error
 								? err.message
-								: 'Conexão perdida. Progresso salvo — clique em Retomar.';
+								: 'Conexão perdida. Progresso salvo — será retomado ao reconectar.';
 						toast.warning(
-							`Upload de "${file.name}" pausado por queda de rede. Progresso salvo para retomar.`
+							`Upload de "${file.name}" pausado por queda de rede. Será retomado ao voltar a conexão.`
 						);
 						return;
 					}
@@ -718,12 +745,13 @@ class TransferManager {
 					this.updateAdaptiveChunk(item, 0, true);
 					if (retries > 8) {
 						item.status = 'error';
+						item.autoRetryable = true;
 						item.errorMessage =
 							err instanceof Error
 								? err.message
-								: 'Download interrompido. Bytes salvos — clique em Retomar.';
+								: 'Download interrompido. Bytes salvos — será retomado ao reconectar.';
 						toast.warning(
-							`Download de "${item.fileName}" pausado. Progresso salvo localmente para retomar.`
+							`Download de "${item.fileName}" pausado. Será retomado automaticamente ao reconectar.`
 						);
 						return;
 					}

@@ -7,7 +7,21 @@ import { getPool } from '$lib/server/db';
 import { getPerformanceConfig, withIoSlot } from '$lib/server/performance';
 
 export const MIN_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB
-export const MAX_UPLOAD_CHUNK_BYTES = 20 * 1024 * 1024; // 20 MB hard cap
+export const MAX_UPLOAD_CHUNK_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MIN_FREE_DISK_BYTES = 512 * 1024 * 1024; // 512 MB safety reserve so MariaDB never hits ENOSPC
+
+export async function getDiskFreeBytes(): Promise<number | null> {
+	try {
+		await ensureStorageDir();
+		if (typeof fsp.statfs === 'function') {
+			const stats = await fsp.statfs(storageRootResolved);
+			return Number(stats.bavail) * Number(stats.bsize);
+		}
+	} catch {
+		// ignore statfs errors on unsupported filesystems
+	}
+	return null;
+}
 
 let storageRootRaw = process.env.STORAGE_ROOT || './storage';
 let storageRootResolved = path.resolve(process.cwd(), storageRootRaw);

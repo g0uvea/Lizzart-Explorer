@@ -12,6 +12,7 @@ import {
 	verifyCsrfOrigin
 } from '$lib/server/security';
 import { ensureBackupSchedulerStarted } from '$lib/server/backup';
+import { ensureMaintenanceSchedulerStarted } from '$lib/server/maintenance';
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const pathname = event.url.pathname;
@@ -28,6 +29,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	await ensureDatabaseReady();
 	ensureBackupSchedulerStarted();
+	ensureMaintenanceSchedulerStarted();
 
 	event.locals.user = null;
 	event.locals.sessionId = null;

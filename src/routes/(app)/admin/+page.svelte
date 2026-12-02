@@ -13,6 +13,7 @@
 		WorkspaceRole
 	} from '$lib/types';
 	import { toast } from '$lib/stores/toast.svelte';
+	import { dialog } from '$lib/stores/dialog.svelte';
 	import { SUPPORTED_COUNTRIES, SUPPORTED_LANGUAGES } from '$lib/stores/i18n.svelte';
 	import { formatBytes, formatDate, getInitials } from '$lib/utils';
 	import {
@@ -152,6 +153,35 @@
 	let memberBusy = $state(false);
 
 	let savingSettings = $state(false);
+	let maintenanceBusy = $state(false);
+	let maintenanceReport = $state<{
+		ranAt: string;
+		removedSessions: number;
+		removedChunks: number;
+		removedOrphanBlobs: number;
+		removedOrphanThumbs: number;
+		freedBytes: number;
+		missingBlobsCount: number;
+		diskFreeBytes: number | null;
+	} | null>(null);
+
+	async function runMaintenance() {
+		maintenanceBusy = true;
+		try {
+			const res = await fetch('/api/admin/maintenance', { method: 'POST' });
+			const payload = await res.json();
+			if (!res.ok) {
+				toast.error(payload.error || 'Erro ao executar manutenção.');
+				return;
+			}
+			maintenanceReport = payload.report;
+			toast.success(
+				`Manutenção concluída! ${formatBytes(payload.report.freedBytes)} liberados.`
+			);
+		} finally {
+			maintenanceBusy = false;
+		}
+	}
 
 	function roleLabel(role: WorkspaceRole): string {
 		if (role === 'manager') return 'Gestor';
@@ -290,13 +320,13 @@
 	}
 
 	async function deleteWorkspace(w: WorkspaceAdminRecord) {
-		if (
-			!confirm(
-				`EXCLUIR permanentemente a workspace "${w.name}" e seus ${w.file_count} arquivo(s) (${formatBytes(w.used_bytes)})? Esta ação não pode ser desfeita.`
-			)
-		) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Excluir workspace',
+			message: `Excluir permanentemente a workspace "${w.name}" e seus ${w.file_count} arquivo(s) (${formatBytes(w.used_bytes)})? Esta ação não pode ser desfeita.`,
+			confirmText: 'Excluir workspace',
+			variant: 'danger'
+		});
+		if (!ok) return;
 		const res = await fetch(`/api/admin/workspaces/${w.id}`, { method: 'DELETE' });
 		const payload = await res.json();
 		if (!res.ok) {
@@ -352,13 +382,13 @@
 	}
 
 	async function disconnectMember(wsId: string, userId: string, username: string) {
-		if (
-			!confirm(
-				`Desconectar @${username} desta workspace? Nenhum arquivo será excluído.`
-			)
-		) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Desconectar membro',
+			message: `Desconectar @${username} desta workspace? Nenhum arquivo será excluído.`,
+			confirmText: 'Desconectar',
+			variant: 'warning'
+		});
+		if (!ok) return;
 		const res = await fetch(
 			`/api/admin/workspaces/${wsId}/members?userId=${encodeURIComponent(userId)}`,
 			{ method: 'DELETE' }
@@ -435,13 +465,13 @@
 	}
 
 	async function deleteUser(u: SafeUser) {
-		if (
-			!confirm(
-				`Excluir a conta @${u.username} (${u.full_name})?\n\nTodas as workspaces e arquivos permanecerão 100% preservados.`
-			)
-		) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Excluir conta',
+			message: `Excluir a conta @${u.username} (${u.full_name})? Todas as workspaces e arquivos permanecerão 100% preservados.`,
+			confirmText: 'Excluir conta',
+			variant: 'danger'
+		});
+		if (!ok) return;
 		const res = await fetch(`/api/admin/users/${u.id}`, { method: 'DELETE' });
 		const payload = await res.json();
 		if (!res.ok) {
@@ -506,7 +536,13 @@
 	}
 
 	async function deleteBackup(b: BackupRecord) {
-		if (!confirm(`Remover o arquivo de backup "${b.file_name}"?`)) return;
+		const ok = await dialog.confirm({
+			title: 'Remover backup',
+			message: `Remover o arquivo de backup "${b.file_name}"?`,
+			confirmText: 'Remover',
+			variant: 'danger'
+		});
+		if (!ok) return;
 		const res = await fetch(`/api/admin/backups/${b.id}`, { method: 'DELETE' });
 		if (res.ok) {
 			toast.info('Backup removido.');
@@ -515,13 +551,13 @@
 	}
 
 	async function restoreBackupById(b: BackupRecord) {
-		if (
-			!confirm(
-				`Restaurar o banco de dados a partir de "${b.file_name}"?\n\nUm snapshot automático de segurança será criado antes da restauração.`
-			)
-		) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Restaurar banco de dados',
+			message: `Restaurar o banco de dados a partir de "${b.file_name}"? Um snapshot automático de segurança será criado antes da restauração.`,
+			confirmText: 'Restaurar backup',
+			variant: 'warning'
+		});
+		if (!ok) return;
 		restoringBackup = true;
 		try {
 			const res = await fetch('/api/admin/backups/restore', {
@@ -547,13 +583,13 @@
 		const file = input.files?.[0];
 		if (!file) return;
 		input.value = '';
-		if (
-			!confirm(
-				`Restaurar o banco MariaDB usando o arquivo enviado "${file.name}"?\n\nUm snapshot de segurança será criado automaticamente antes.`
-			)
-		) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Restaurar backup enviado',
+			message: `Restaurar o banco MariaDB usando o arquivo "${file.name}"? Um snapshot de segurança será criado automaticamente antes.`,
+			confirmText: 'Restaurar agora',
+			variant: 'warning'
+		});
+		if (!ok) return;
 		restoringBackup = true;
 		try {
 			const form = new FormData();
@@ -680,9 +716,13 @@
 
 	async function saveDbConn(e: SubmitEvent) {
 		e.preventDefault();
-		if (!confirm(`Aplicar nova conexão MariaDB (${dbUser}@${dbHost}:${dbPort}/${dbName})?`)) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Aplicar conexão MariaDB',
+			message: `Aplicar nova conexão MariaDB (${dbUser}@${dbHost}:${dbPort}/${dbName})?`,
+			confirmText: 'Aplicar conexão',
+			variant: 'warning'
+		});
+		if (!ok) return;
 		dbBusy = true;
 		try {
 			const res = await fetch('/api/admin/storage-config', {
@@ -1401,6 +1441,58 @@
 							{/each}
 						</tbody>
 					</table>
+				{/if}
+			</div>
+
+			<!-- Storage Integrity & Orphan Garbage Collector -->
+			<div class="rounded-2xl border border-[#1f2d45] bg-[#131c2e] p-5 sm:p-6">
+				<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+					<div>
+						<h3 class="text-sm font-semibold text-white">Manutenção & Integridade do Disco</h3>
+						<p class="mt-0.5 text-xs text-slate-400">
+							Remove uploads abandonados, chunks `.part` órfãos, blobs não referenciados e verifica integridade após quedas de energia.
+						</p>
+					</div>
+					<button
+						type="button"
+						disabled={maintenanceBusy}
+						onclick={runMaintenance}
+						class="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-accent-600 px-4 py-2 text-xs font-semibold text-white hover:bg-accent-700 disabled:opacity-50"
+					>
+						<RefreshCw class="h-3.5 w-3.5 {maintenanceBusy ? 'animate-spin' : ''}" />
+						{maintenanceBusy ? 'Verificando...' : 'Verificar Integridade & Limpar Órfãos'}
+					</button>
+				</div>
+
+				{#if maintenanceReport}
+					<div class="mt-4 grid grid-cols-2 gap-2.5 border-t border-[#1f2d45] pt-4 text-xs sm:grid-cols-5">
+						<div class="rounded-xl bg-[#0b101b] p-3">
+							<span class="block text-[10px] uppercase text-slate-400">Espaço Liberado</span>
+							<span class="mt-1 block font-mono text-sm font-semibold text-accent-300">{formatBytes(maintenanceReport.freedBytes)}</span>
+						</div>
+						<div class="rounded-xl bg-[#0b101b] p-3">
+							<span class="block text-[10px] uppercase text-slate-400">Sessões Expiradas</span>
+							<span class="mt-1 block font-mono text-sm font-semibold text-white">{maintenanceReport.removedSessions}</span>
+						</div>
+						<div class="rounded-xl bg-[#0b101b] p-3">
+							<span class="block text-[10px] uppercase text-slate-400">Chunks / Blobs Órfãos</span>
+							<span class="mt-1 block font-mono text-sm font-semibold text-white">
+								{maintenanceReport.removedChunks + maintenanceReport.removedOrphanBlobs}
+							</span>
+						</div>
+						<div class="rounded-xl bg-[#0b101b] p-3">
+							<span class="block text-[10px] uppercase text-slate-400">Blobs Ausentes</span>
+							<span class="mt-1 block font-mono text-sm font-semibold {maintenanceReport.missingBlobsCount > 0 ? 'text-rose-400' : 'text-emerald-400'}">
+								{maintenanceReport.missingBlobsCount}
+							</span>
+						</div>
+						<div class="rounded-xl bg-[#0b101b] p-3">
+							<span class="block text-[10px] uppercase text-slate-400">Livre no Disco</span>
+							<span class="mt-1 block font-mono text-sm font-semibold text-white">
+								{maintenanceReport.diskFreeBytes !== null ? formatBytes(maintenanceReport.diskFreeBytes) : '—'}
+							</span>
+						</div>
+					</div>
 				{/if}
 			</div>
 		</div>

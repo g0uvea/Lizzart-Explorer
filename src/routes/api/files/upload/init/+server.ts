@@ -8,8 +8,10 @@ import { getWorkspaceMembership } from '$lib/server/workspaces';
 import {
 	createChunkTempFile,
 	detectMimeType,
+	getDiskFreeBytes,
 	getFileStat,
 	MAX_UPLOAD_CHUNK_BYTES,
+	MIN_FREE_DISK_BYTES,
 	MIN_UPLOAD_CHUNK_BYTES,
 	sanitizeFileName,
 	truncateTempFile
@@ -120,7 +122,16 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 		});
 	}
 
-	// Verify workspace quota before starting a new upload session
+	// Guard physical disk space so concurrent uploads never exhaust the host volume (ENOSPC)
+	const freeDiskBytes = await getDiskFreeBytes();
+	if (freeDiskBytes !== null && freeDiskBytes < totalBytes + MIN_FREE_DISK_BYTES) {
+		return json(
+			{ error: 'Espaço livre insuficiente no disco do servidor para receber este arquivo com segurança.' },
+			{ status: 507 }
+		);
+	}
+
+	// Verify workspace quota (including active in-flight uploads) before starting a new upload session
 	const [wsRows] = await db.query<RowDataPacket[]>(
 		'SELECT quota_bytes, used_bytes FROM workspaces WHERE id = ? LIMIT 1',
 		[workspaceId]
@@ -128,11 +139,18 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	if (wsRows.length === 0) {
 		return json({ error: 'Workspace não encontrada.' }, { status: 404 });
 	}
+	const [pendingRows] = await db.query<RowDataPacket[]>(
+		`SELECT COALESCE(SUM(GREATEST(total_bytes - uploaded_bytes, 0)), 0) AS reserved_bytes
+		 FROM upload_sessions
+		 WHERE workspace_id = ? AND status = 'uploading' AND updated_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)`,
+		[workspaceId]
+	);
 	const quotaBytes = Number(wsRows[0].quota_bytes ?? 0);
 	const usedBytes = Number(wsRows[0].used_bytes ?? 0);
-	if (quotaBytes >= 0 && usedBytes + totalBytes > quotaBytes) {
+	const reservedBytes = Number(pendingRows[0]?.reserved_bytes ?? 0);
+	if (quotaBytes >= 0 && usedBytes + reservedBytes + totalBytes > quotaBytes) {
 		return json(
-			{ error: 'Espaço insuficiente na cota de armazenamento desta workspace.' },
+			{ error: 'Espaço insuficiente na cota de armazenamento desta workspace (considerando uploads ativos).' },
 			{ status: 413 }
 		);
 	}
