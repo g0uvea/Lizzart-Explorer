@@ -7,6 +7,7 @@
 	import { transferManager } from '$lib/stores/transfers.svelte';
 	import { dragStore, LIZZART_DRAG_MIME } from '$lib/stores/drag.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
+	import { dialog } from '$lib/stores/dialog.svelte';
 	import { formatBytes, formatDate, getFileCategory, isPreviewable } from '$lib/utils';
 	import FileIcon from '$lib/components/explorer/FileIcon.svelte';
 	import {
@@ -822,9 +823,13 @@
 	}
 
 	async function deletePermanent(node: StorageNode) {
-		if (!confirm(`Excluir permanentemente "${node.name}"? Esta ação não pode ser desfeita.`)) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Excluir permanentemente',
+			message: `Excluir permanentemente "${node.name}"? Esta ação não pode ser desfeita.`,
+			confirmText: 'Excluir permanentemente',
+			variant: 'danger'
+		});
+		if (!ok) return;
 		const res = await fetch(`/api/files/${node.id}?permanent=true`, { method: 'DELETE' });
 		if (res.ok) {
 			toast.success(`"${node.name}" excluído permanentemente do disco.`);
@@ -836,11 +841,13 @@
 	}
 
 	async function bulkDeletePermanent(items: StorageNode[]) {
-		if (
-			!confirm(`Excluir permanentemente ${items.length} item(ns)? Esta ação não pode ser desfeita.`)
-		) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Excluir itens selecionados',
+			message: `Excluir permanentemente ${items.length} item(ns)? Esta ação não pode ser desfeita.`,
+			confirmText: 'Excluir tudo',
+			variant: 'danger'
+		});
+		if (!ok) return;
 		for (const n of items) {
 			await fetch(`/api/files/${n.id}?permanent=true`, { method: 'DELETE' });
 		}
@@ -850,9 +857,13 @@
 
 	async function emptyTrash() {
 		if (!activeWsId) return;
-		if (!confirm('Esvaziar toda a lixeira desta workspace e apagar os arquivos permanentemente?')) {
-			return;
-		}
+		const ok = await dialog.confirm({
+			title: 'Esvaziar lixeira',
+			message: 'Esvaziar toda a lixeira desta workspace e apagar os arquivos permanentemente?',
+			confirmText: 'Esvaziar lixeira',
+			variant: 'danger'
+		});
+		if (!ok) return;
 		const res = await fetch('/api/files/trash/empty', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },

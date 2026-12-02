@@ -6,6 +6,7 @@
 	import { transferManager } from '$lib/stores/transfers.svelte';
 	import ToastContainer from '$lib/components/ToastContainer.svelte';
 	import TransferQueue from '$lib/components/TransferQueue.svelte';
+	import DialogModal from '$lib/components/DialogModal.svelte';
 
 	let { data, children } = $props();
 
@@ -35,3 +36,4 @@
 {@render children()}
 <TransferQueue />
 <ToastContainer />
+<DialogModal />

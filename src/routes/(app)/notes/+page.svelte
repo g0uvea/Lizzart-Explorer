@@ -4,6 +4,7 @@
 	import { workspaceStore } from '$lib/stores/workspace.svelte';
 	import { quotaStore } from '$lib/stores/quota.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
+	import { dialog } from '$lib/stores/dialog.svelte';
 	import { i18n } from '$lib/stores/i18n.svelte';
 	import { formatBytes, formatDate } from '$lib/utils';
 	import { renderInlineMarkdown, renderMarkdownToHtml } from '$lib/markdown';
@@ -928,7 +929,13 @@
 
 	async function deleteSelectedNote() {
 		if (!selectedNote || selectedNote.permission !== 'owner') return;
-		if (!confirm(`Excluir permanentemente a anotação "${selectedNote.title}"?`)) return;
+		const ok = await dialog.confirm({
+			title: 'Excluir anotação',
+			message: `Excluir permanentemente a anotação "${selectedNote.title}"?`,
+			confirmText: 'Excluir',
+			variant: 'danger'
+		});
+		if (!ok) return;
 
 		const deletingId = selectedNote.id;
 		const res = await fetch(`/api/notes/${deletingId}`, { method: 'DELETE' });

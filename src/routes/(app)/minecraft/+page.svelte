@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import type { McServerRecord } from '$lib/types';
 	import { toast } from '$lib/stores/toast.svelte';
+	import { dialog } from '$lib/stores/dialog.svelte';
 	import {
 		Server,
 		Plus,
@@ -73,7 +74,13 @@
 	}
 
 	async function deleteServer(srv: McServerRecord) {
-		if (!confirm(`Remover a instância "${srv.name}" do painel?`)) return;
+		const ok = await dialog.confirm({
+			title: 'Remover instância',
+			message: `Remover a instância "${srv.name}" do painel?`,
+			confirmText: 'Remover',
+			variant: 'danger'
+		});
+		if (!ok) return;
 		const res = await fetch(`/api/minecraft/${srv.id}`, { method: 'DELETE' });
 		if (res.ok) {
 			toast.info(`Instância "${srv.name}" removida.`);
