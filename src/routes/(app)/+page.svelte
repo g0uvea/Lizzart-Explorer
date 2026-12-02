@@ -53,7 +53,9 @@
 		{ id: null, name: workspaceStore.active?.name || 'Arquivos' }
 	]);
 	let currentPermission = $state<'owner' | 'editor' | 'viewer'>('viewer');
-	let loading = $state(false);
+	let loading = $state(
+		Boolean(workspaceStore.active?.id || $page.url.searchParams.get('view') === 'shared')
+	);
 	let hasLoadedOnce = $state(false);
 	let loadSeq = 0;
 
@@ -458,6 +460,11 @@
 	}
 
 	// Marquee strictly confined to contentAreaEl (desktop mouse only)
+	let marqueeBounds: DOMRect | null = null;
+	let marqueeNodeRects: Array<{ id: string; left: number; right: number; top: number; bottom: number }> = [];
+	let marqueeRaf: number | null = null;
+	let pendingMarqueeEvent: MouseEvent | null = null;
+
 	function onContentMouseDown(e: MouseEvent) {
 		if (e.button !== 0 || !contentAreaEl || window.innerWidth < 640) return;
 		contextMenu = null;
@@ -467,7 +474,22 @@
 			return;
 		}
 
+		// Read all geometric bounds once before writing reactive state to avoid forced reflows
 		const bounds = contentAreaEl.getBoundingClientRect();
+		marqueeBounds = bounds;
+		marqueeNodeRects = Array.from(contentAreaEl.querySelectorAll<HTMLElement>('[data-node-id]'))
+			.map((el) => {
+				const r = el.getBoundingClientRect();
+				return {
+					id: el.dataset.nodeId || '',
+					left: r.left,
+					right: r.right,
+					top: r.top,
+					bottom: r.bottom
+				};
+			})
+			.filter((r) => Boolean(r.id));
+
 		const startX = Math.max(0, Math.min(bounds.width, e.clientX - bounds.left));
 		const startY = Math.max(0, Math.min(bounds.height, e.clientY - bounds.top));
 
@@ -491,43 +513,53 @@
 	}
 
 	function onMarqueeMove(e: MouseEvent) {
-		if (!marquee || !contentAreaEl) return;
-		const bounds = contentAreaEl.getBoundingClientRect();
+		pendingMarqueeEvent = e;
+		if (marqueeRaf !== null) return;
+		marqueeRaf = requestAnimationFrame(() => {
+			marqueeRaf = null;
+			const ev = pendingMarqueeEvent;
+			if (!ev || !marquee || !marqueeBounds) return;
+			const bounds = marqueeBounds;
 
-		const curX = Math.max(0, Math.min(bounds.width, e.clientX - bounds.left));
-		const curY = Math.max(0, Math.min(bounds.height, e.clientY - bounds.top));
-		marquee = { ...marquee, curX, curY };
+			const curX = Math.max(0, Math.min(bounds.width, ev.clientX - bounds.left));
+			const curY = Math.max(0, Math.min(bounds.height, ev.clientY - bounds.top));
+			marquee = { ...marquee, curX, curY };
 
-		const relLeft = Math.min(marquee.startX, curX);
-		const relRight = Math.max(marquee.startX, curX);
-		const relTop = Math.min(marquee.startY, curY);
-		const relBottom = Math.max(marquee.startY, curY);
+			const relLeft = Math.min(marquee.startX, curX);
+			const relRight = Math.max(marquee.startX, curX);
+			const relTop = Math.min(marquee.startY, curY);
+			const relBottom = Math.max(marquee.startY, curY);
 
-		if (relRight - relLeft < 4 && relBottom - relTop < 4) return;
+			if (relRight - relLeft < 4 && relBottom - relTop < 4) return;
 
-		const vpLeft = bounds.left + relLeft;
-		const vpRight = bounds.left + relRight;
-		const vpTop = bounds.top + relTop;
-		const vpBottom = bounds.top + relBottom;
+			const vpLeft = bounds.left + relLeft;
+			const vpRight = bounds.left + relRight;
+			const vpTop = bounds.top + relTop;
+			const vpBottom = bounds.top + relBottom;
 
-		const next = new Set(marquee.additive ? marquee.initialSelection : []);
-		const itemEls = contentAreaEl.querySelectorAll<HTMLElement>('[data-node-id]');
-		for (const el of itemEls) {
-			const rect = el.getBoundingClientRect();
-			const intersects =
-				rect.left <= vpRight &&
-				rect.right >= vpLeft &&
-				rect.top <= vpBottom &&
-				rect.bottom >= vpTop;
-			if (intersects) {
-				const id = el.dataset.nodeId;
-				if (id) next.add(id);
+			const next = new Set(marquee.additive ? marquee.initialSelection : []);
+			for (const rect of marqueeNodeRects) {
+				if (
+					rect.left <= vpRight &&
+					rect.right >= vpLeft &&
+					rect.top <= vpBottom &&
+					rect.bottom >= vpTop
+				) {
+					next.add(rect.id);
+				}
 			}
-		}
-		selectedIds = next;
+			selectedIds = next;
+		});
 	}
 
 	function onMarqueeUp() {
+		if (marqueeRaf !== null) {
+			cancelAnimationFrame(marqueeRaf);
+			marqueeRaf = null;
+		}
+		pendingMarqueeEvent = null;
+		marqueeBounds = null;
+		marqueeNodeRects = [];
 		marquee = null;
 		window.removeEventListener('mousemove', onMarqueeMove);
 		window.removeEventListener('mouseup', onMarqueeUp);
@@ -1017,7 +1049,7 @@
 
 		<!-- Breadcrumbs & Sort Bar -->
 		<div class="mb-3.5 flex flex-col gap-2 border-b border-[#1a253a] pb-3 sm:mb-4 sm:flex-row sm:items-center sm:justify-between">
-			<div class="no-scrollbar flex items-center gap-1 overflow-x-auto text-xs whitespace-nowrap sm:text-sm">
+			<div class="no-scrollbar flex min-h-8 items-center gap-1 overflow-x-auto text-xs whitespace-nowrap sm:text-sm">
 				{#each breadcrumbs as crumb, idx (crumb.id ?? 'root-' + idx)}
 					{#if idx > 0}
 						<ChevronRight class="h-3.5 w-3.5 shrink-0 text-slate-600" />
@@ -1081,7 +1113,7 @@
 			oncontextmenu={(e) => openContextMenu(e, null)}
 			role="region"
 			aria-label="Área de conteúdo dos arquivos"
-			class="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl"
+			class="relative flex min-h-[280px] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl"
 		>
 			{#if marquee}
 				{@const rectL = Math.min(marquee.startX, marquee.curX)}
