@@ -3,7 +3,7 @@
 	import { toast } from '$lib/stores/toast.svelte';
 	import { i18n, SUPPORTED_COUNTRIES, SUPPORTED_LANGUAGES } from '$lib/stores/i18n.svelte';
 	import type { AppLanguage } from '$lib/types';
-	import { HardDrive, ShieldCheck, User, Lock, ArrowRight, Sparkles, Globe } from 'lucide-svelte';
+	import { ShieldCheck, User, Lock, ArrowRight, Sparkles, Globe } from 'lucide-svelte';
 
 	let username = $state('');
 	let firstName = $state('');
@@ -61,9 +61,11 @@
 
 	<div class="relative w-full max-w-lg">
 		<div class="mb-8 flex flex-col items-center text-center">
-			<div class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-accent-500 to-accent-700 shadow-lg shadow-accent-500/25">
-				<HardDrive class="h-7 w-7 text-white" />
-			</div>
+			<img
+				src="/icons/icon-128x128.png"
+				alt="Lizzart Explorer"
+				class="mb-4 h-16 w-16 rounded-2xl object-contain shadow-lg shadow-accent-500/20"
+			/>
 			<span class="mb-2 inline-flex items-center gap-1.5 rounded-full border border-accent-500/30 bg-accent-500/10 px-3 py-1 text-xs font-semibold text-accent-300">
 				<Sparkles class="h-3.5 w-3.5" /> {i18n.t('setup.badge')}
 			</span>

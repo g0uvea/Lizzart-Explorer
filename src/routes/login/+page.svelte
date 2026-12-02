@@ -2,7 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { i18n } from '$lib/stores/i18n.svelte';
-	import { HardDrive, Lock, ArrowRight, ShieldCheck, KeyRound } from 'lucide-svelte';
+	import { Lock, ArrowRight, ShieldCheck, KeyRound } from 'lucide-svelte';
 
 	let username = $state('');
 	let password = $state('');
@@ -63,9 +63,11 @@
 
 	<div class="relative w-full max-w-md">
 		<div class="mb-6 flex flex-col items-center text-center sm:mb-8">
-			<div class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-accent-500 to-accent-700 shadow-lg shadow-accent-500/25">
-				<HardDrive class="h-7 w-7 text-white" />
-			</div>
+			<img
+				src="/icons/icon-128x128.png"
+				alt="Lizzart Explorer"
+				class="mb-4 h-16 w-16 rounded-2xl object-contain shadow-lg shadow-accent-500/20"
+			/>
 			<h1 class="text-2xl font-bold tracking-tight text-white">Lizzart Explorer</h1>
 			<p class="mt-1 text-xs text-slate-400 sm:text-sm">
 				{i18n.t('login.subtitle')}

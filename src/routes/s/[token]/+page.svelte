@@ -4,7 +4,7 @@
 	import { formatBytes, formatDate, getFileCategory, isPreviewable } from '$lib/utils';
 	import { renderMarkdownToHtml } from '$lib/markdown';
 	import FileIcon from '$lib/components/explorer/FileIcon.svelte';
-	import { Download, HardDrive, Lock, ShieldAlert, Eye } from 'lucide-svelte';
+	import { Download, Lock, ShieldAlert, Eye } from 'lucide-svelte';
 
 	let token = $derived($page.params.token);
 
@@ -115,9 +115,11 @@
 
 <div class="flex min-h-dvh flex-col items-center justify-center bg-[#0b101b] px-3.5 py-8 sm:px-4 sm:py-10">
 	<a href="/" class="mb-6 flex items-center gap-2.5 text-slate-200 hover:text-white">
-		<div class="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-600">
-			<HardDrive class="h-5 w-5 text-white" />
-		</div>
+		<img
+			src="/icons/icon-72x72.png"
+			alt="Lizzart Explorer"
+			class="h-9 w-9 rounded-xl object-contain shadow-md"
+		/>
 		<span class="text-lg font-bold tracking-tight">Lizzart Explorer</span>
 	</a>
 
