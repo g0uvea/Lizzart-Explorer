@@ -275,7 +275,7 @@
 
 			<div class="flex justify-end gap-2 pt-2">
 				<button type="button" onclick={() => (showCreateModal = false)} class="rounded-xl border border-[#233047] px-4 py-2 text-xs text-slate-300">Cancelar</button>
-				<button type="submit" class="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500">Criar Instância</button>
+				<button type="submit" class="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-600">Criar Instância</button>
 			</div>
 		</form>
 	</div>

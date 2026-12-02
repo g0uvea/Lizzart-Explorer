@@ -36,25 +36,60 @@ function rgbToHex(r: number, g: number, b: number): string {
 	);
 }
 
-function mix(rgb: [number, number, number], target: [number, number, number], weight: number): string {
-	return rgbToHex(
+function mixRgb(rgb: [number, number, number], target: [number, number, number], weight: number): [number, number, number] {
+	return [
 		rgb[0] + (target[0] - rgb[0]) * weight,
 		rgb[1] + (target[1] - rgb[1]) * weight,
 		rgb[2] + (target[2] - rgb[2]) * weight
-	);
+	];
+}
+
+function mix(rgb: [number, number, number], target: [number, number, number], weight: number): string {
+	const [r, g, b] = mixRgb(rgb, target, weight);
+	return rgbToHex(r, g, b);
+}
+
+function relativeLuminance(rgb: [number, number, number]): number {
+	const toLinear = (c: number) => {
+		const s = c / 255;
+		return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+	};
+	return 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2]);
+}
+
+function contrastWithWhite(rgb: [number, number, number]): number {
+	return 1.05 / (relativeLuminance(rgb) + 0.05);
+}
+
+/** Darkens an accent RGB color until it meets at least `minRatio` WCAG contrast against white text. */
+function ensureContrastWithWhite(rgb: [number, number, number], minRatio: number): [number, number, number] {
+	if (contrastWithWhite(rgb) >= minRatio) return rgb;
+	let lo = 0;
+	let hi = 1;
+	for (let i = 0; i < 16; i++) {
+		const mid = (lo + hi) / 2;
+		if (contrastWithWhite(mixRgb(rgb, [0, 0, 0], mid)) >= minRatio) {
+			hi = mid;
+		} else {
+			lo = mid;
+		}
+	}
+	return mixRgb(rgb, [0, 0, 0], hi);
 }
 
 export function applyAccentTheme(hex: string) {
 	if (typeof document === 'undefined') return;
 	const validHex = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : DEFAULT_ACCENT;
 	const rgb = hexToRgb(validHex);
+	const accent600Rgb = ensureContrastWithWhite(mixRgb(rgb, [0, 0, 0], 0.22), 4.6);
+	const accent700Rgb = ensureContrastWithWhite(mixRgb(accent600Rgb, [0, 0, 0], 0.22), 6.2);
 
 	const root = document.documentElement;
 	root.style.setProperty('--accent-300', mix(rgb, [255, 255, 255], 0.48));
 	root.style.setProperty('--accent-400', mix(rgb, [255, 255, 255], 0.22));
 	root.style.setProperty('--accent-500', validHex);
-	root.style.setProperty('--accent-600', mix(rgb, [0, 0, 0], 0.14));
-	root.style.setProperty('--accent-700', mix(rgb, [0, 0, 0], 0.28));
+	root.style.setProperty('--accent-600', rgbToHex(accent600Rgb[0], accent600Rgb[1], accent600Rgb[2]));
+	root.style.setProperty('--accent-700', rgbToHex(accent700Rgb[0], accent700Rgb[1], accent700Rgb[2]));
 	root.style.setProperty('--accent-rgb', `${rgb[0]} ${rgb[1]} ${rgb[2]}`);
 
 	try {

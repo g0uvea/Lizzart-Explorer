@@ -11,6 +11,7 @@
 		"build": "bun --bun vite build",
 		"preview": "BODY_SIZE_LIMIT=Infinity bun --bun vite preview",
 		"start": "BODY_SIZE_LIMIT=Infinity bun ./build/index.js",
+		"release": "bun run build && NODE_ENV=production bun run start",
 		"lizzart": "bun run scripts/lizzart-cli.ts",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"db:init": "bun run src/lib/server/db/seed.ts",

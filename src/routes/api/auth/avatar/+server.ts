@@ -5,6 +5,7 @@ import fsp from 'node:fs/promises';
 import { getPool } from '$lib/server/db';
 import { resolveDiskPath, saveAvatarFile } from '$lib/server/storage';
 import { invalidateUserAuthCache } from '$lib/server/auth';
+import { optimizeAvatarImage } from '$lib/server/thumbnails';
 
 const MAX_AVATAR_BYTES = 8 * 1024 * 1024;
 
@@ -30,7 +31,11 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	);
 	const prevPath = prevRows[0]?.avatar_path ? String(prevRows[0].avatar_path) : null;
 
-	const relPath = await saveAvatarFile(locals.user.id, file);
+	let relPath = await saveAvatarFile(locals.user.id, file);
+	if (!file.type.includes('gif')) {
+		const optimized = await optimizeAvatarImage(relPath);
+		if (optimized) relPath = optimized;
+	}
 	await db.query('UPDATE users SET avatar_path = ? WHERE id = ?', [relPath, locals.user.id]);
 	invalidateUserAuthCache(locals.user.id);
 

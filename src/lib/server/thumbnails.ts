@@ -55,7 +55,7 @@ function runFfmpeg(binary: string, args: string[]): Promise<boolean> {
 const inFlightThumbs = new Map<string, Promise<string | null>>();
 
 /**
- * Generates (and caches on disk under `storage/thumbs/`) a square 480x480 center-cropped
+ * Generates (and caches on disk under `storage/thumbs/`) a lightweight 300x300 center-cropped
  * JPEG thumbnail for both Videos and Photos using FFmpeg.
  */
 export async function getOrCreateSquareThumbnail(params: {
@@ -66,7 +66,7 @@ export async function getOrCreateSquareThumbnail(params: {
 }): Promise<string | null> {
 	await ensureStorageDir();
 
-	const cacheKey = `${params.nodeId}-${(params.sha256 || 'v1').slice(0, 16)}`;
+	const cacheKey = `${params.nodeId}-${(params.sha256 || 'v1').slice(0, 16)}-300`;
 	const thumbRelPath = path.join('thumbs', `${cacheKey}.jpg`).replace(/\\/g, '/');
 	const thumbAbsPath = resolveDiskPath(thumbRelPath);
 
@@ -95,8 +95,8 @@ export async function getOrCreateSquareThumbnail(params: {
 			return null;
 		}
 
-		// Square 480x480 center crop filter
-		const vf = 'scale=480:480:force_original_aspect_ratio=increase,crop=480:480';
+		// Lightweight 300x300 center crop filter (fast_bilinear + single thread to save CPU/RAM & disk)
+		const vf = 'scale=300:300:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=300:300';
 		const tempAbsPath = `${thumbAbsPath}.tmp.jpg`;
 
 		let ok = false;
@@ -104,16 +104,21 @@ export async function getOrCreateSquareThumbnail(params: {
 			// Try extracting frame at 1.0s first (avoids black initial frames)
 			ok = await runFfmpeg(binary, [
 				'-y',
+				'-threads',
+				'1',
 				'-ss',
 				'00:00:01.000',
 				'-i',
 				sourceAbsPath,
+				'-an',
+				'-sn',
+				'-dn',
 				'-frames:v',
 				'1',
 				'-vf',
 				vf,
 				'-q:v',
-				'4',
+				'6',
 				tempAbsPath
 			]);
 
@@ -121,16 +126,21 @@ export async function getOrCreateSquareThumbnail(params: {
 			if (!ok || !(await fileHasBytes(tempAbsPath))) {
 				ok = await runFfmpeg(binary, [
 					'-y',
+					'-threads',
+					'1',
 					'-ss',
 					'00:00:00.000',
 					'-i',
 					sourceAbsPath,
+					'-an',
+					'-sn',
+					'-dn',
 					'-frames:v',
 					'1',
 					'-vf',
 					vf,
 					'-q:v',
-					'4',
+					'6',
 					tempAbsPath
 				]);
 			}
@@ -138,6 +148,8 @@ export async function getOrCreateSquareThumbnail(params: {
 			// Photo / Image square thumbnail
 			ok = await runFfmpeg(binary, [
 				'-y',
+				'-threads',
+				'1',
 				'-i',
 				sourceAbsPath,
 				'-frames:v',
@@ -145,7 +157,7 @@ export async function getOrCreateSquareThumbnail(params: {
 				'-vf',
 				vf,
 				'-q:v',
-				'4',
+				'6',
 				tempAbsPath
 			]);
 		}
@@ -172,4 +184,82 @@ async function fileHasBytes(absPath: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * Compresses and resizes an uploaded avatar to a lightweight 160x160 WebP (preserving alpha)
+ * or JPEG fallback, returning the new relative path on success.
+ */
+export async function optimizeAvatarImage(relPath: string): Promise<string | null> {
+	const binary = getFfmpegBinary();
+	if (!binary) return null;
+
+	const sourceAbs = resolveDiskPath(relPath);
+	const parsed = path.posix.parse(relPath);
+	const webpRel = `${parsed.dir}/${parsed.name}.webp`;
+	const webpAbs = resolveDiskPath(webpRel);
+	const tmpWebp = `${webpAbs}.tmp.webp`;
+
+	const vf = 'scale=160:160:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=160:160';
+
+	const okWebp = await withIoSlot(() =>
+		runFfmpeg(binary, [
+			'-y',
+			'-threads',
+			'1',
+			'-i',
+			sourceAbs,
+			'-frames:v',
+			'1',
+			'-vf',
+			vf,
+			'-c:v',
+			'libwebp',
+			'-quality',
+			'78',
+			'-compression_level',
+			'4',
+			tmpWebp
+		])
+	);
+
+	if (okWebp && (await fileHasBytes(tmpWebp))) {
+		await fsp.rename(tmpWebp, webpAbs).catch(() => {});
+		if (webpAbs !== sourceAbs) {
+			await fsp.unlink(sourceAbs).catch(() => {});
+		}
+		return webpRel;
+	}
+	await fsp.unlink(tmpWebp).catch(() => {});
+
+	const jpgRel = `${parsed.dir}/${parsed.name}.jpg`;
+	const jpgAbs = resolveDiskPath(jpgRel);
+	const tmpJpg = `${jpgAbs}.tmp.jpg`;
+
+	const okJpg = await withIoSlot(() =>
+		runFfmpeg(binary, [
+			'-y',
+			'-threads',
+			'1',
+			'-i',
+			sourceAbs,
+			'-frames:v',
+			'1',
+			'-vf',
+			vf,
+			'-q:v',
+			'5',
+			tmpJpg
+		])
+	);
+
+	if (okJpg && (await fileHasBytes(tmpJpg))) {
+		await fsp.rename(tmpJpg, jpgAbs).catch(() => {});
+		if (jpgAbs !== sourceAbs) {
+			await fsp.unlink(sourceAbs).catch(() => {});
+		}
+		return jpgRel;
+	}
+	await fsp.unlink(tmpJpg).catch(() => {});
+	return null;
 }
