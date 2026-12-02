@@ -162,6 +162,39 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		return json({ nodes, breadcrumbs, currentPermission, quota, workspace: ws });
 	}
 
+	if (view === 'photos' || view === 'videos' || view === 'audio') {
+		const mediaFilters: Record<string, { label: string; condition: string }> = {
+			photos: {
+				label: 'Fotos',
+				condition: `(LOWER(COALESCE(n.mime_type, '')) LIKE 'image/%' OR LOWER(n.name) REGEXP '\\\\.(png|jpe?g|webp|gif|svg|bmp|avif|heic|heif)$')`
+			},
+			videos: {
+				label: 'Vídeos',
+				condition: `(LOWER(COALESCE(n.mime_type, '')) LIKE 'video/%' OR LOWER(n.name) REGEXP '\\\\.(mp4|webm|mkv|mov|avi|m4v)$')`
+			},
+			audio: {
+				label: 'Áudios',
+				condition: `(LOWER(COALESCE(n.mime_type, '')) LIKE 'audio/%' OR LOWER(n.name) REGEXP '\\\\.(mp3|wav|ogg|flac|m4a|aac|opus)$')`
+			}
+		};
+		const cfg = mediaFilters[view];
+		const [rows] = await db.query<RowDataPacket[]>(
+			`SELECT n.*, ${creatorSelect},
+				(SELECT COUNT(*) FROM node_permissions np WHERE np.node_id = n.id) AS share_count,
+				(SELECT COUNT(*) FROM share_links sl WHERE sl.node_id = n.id AND sl.is_active = 1) AS link_count
+			 FROM storage_nodes n
+			 INNER JOIN workspaces w ON w.id = n.workspace_id
+			 LEFT JOIN users u ON u.id = n.created_by
+			 WHERE n.workspace_id = ? AND n.type = 'file' AND n.is_trashed = 0 AND n.is_note = 0 AND ${cfg.condition}
+			 ${orderClause}
+			 LIMIT ?`,
+			[ws.id, listLimit]
+		);
+		nodes = rows.map((r) => mapNode(r, wsPerm));
+		breadcrumbs.push({ id: null, name: cfg.label });
+		return json({ nodes, breadcrumbs, currentPermission, quota, workspace: ws });
+	}
+
 	if (view === 'starred') {
 		const [rows] = await db.query<RowDataPacket[]>(
 			`SELECT n.*, ${creatorSelect},

@@ -28,11 +28,28 @@
 		Check,
 		Plus,
 		Puzzle,
-		FileText
+		FileText,
+		Image,
+		Film,
+		Music,
+		PanelRightClose,
+		PanelRightOpen
 	} from 'lucide-svelte';
 
 	let { data, children } = $props();
 	let mobileOpen = $state(false);
+	let rightOpen = $state(
+		(() => {
+			if (typeof window === 'undefined') return true;
+			try {
+				const saved = localStorage.getItem('lizzart_right_sidebar_open');
+				if (saved === '0' || saved === '1') return saved === '1';
+				return window.innerWidth >= 1024;
+			} catch {
+				return true;
+			}
+		})()
+	);
 	let wsDropdownOpen = $state(false);
 	let sidebarDropTarget = $state<'root' | 'starred' | 'trash' | null>(null);
 
@@ -42,7 +59,19 @@
 		});
 	});
 
-	$effect(() => {
+	function toggleRightSidebar(next?: boolean) {
+		rightOpen = next !== undefined ? next : !rightOpen;
+		try {
+			if (typeof localStorage !== 'undefined') {
+				localStorage.setItem('lizzart_right_sidebar_open', rightOpen ? '1' : '0');
+			}
+		} catch {
+			// ignore storage errors
+		}
+	}
+
+	// Hydrate theme, i18n, and active workspace synchronously for SSR and first paint
+	function syncLayoutState() {
 		const u = data.user;
 		const wsList = data.workspaces || [];
 		const urlWs = $page.url.searchParams.get('ws');
@@ -53,6 +82,12 @@
 			}
 			workspaceStore.sync(wsList, urlWs);
 		});
+	}
+
+	syncLayoutState();
+
+	$effect(() => {
+		syncLayoutState();
 	});
 
 	$effect(() => {
@@ -67,6 +102,11 @@
 	let currentPath = $derived($page.url.pathname);
 	let currentView = $derived($page.url.searchParams.get('view') || 'drive');
 	let activeWs = $derived(workspaceStore.active);
+	let hasRightPanel = $derived(
+		data.plugins?.notes !== false ||
+			data.plugins?.mc_servers !== false ||
+			data.user.role === 'admin'
+	);
 
 	let quotaBarPercent = $derived.by(() => {
 		if (!quotaStore.hasWorkspace || quotaStore.usedBytes <= 0) return 0;
@@ -309,248 +349,168 @@
 			{/if}
 		</div>
 
-		<!-- Navigation -->
-		<nav class="flex-1 space-y-5 overflow-y-auto px-3 py-1">
-			<div>
-				<p class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-					{i18n.t('nav.storage')}
-				</p>
-				<div class="space-y-1">
-					<a
-						href={navHref('drive')}
-						onclick={() => (mobileOpen = false)}
-						ondragover={(e) => onNavDragOver(e, 'root')}
-						ondragleave={() => {
-							if (sidebarDropTarget === 'root') sidebarDropTarget = null;
-						}}
-						ondrop={(e) => onNavDrop(e, 'root')}
-						class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {sidebarDropTarget === 'root'
-							? 'bg-accent-500/25 text-white ring-2 ring-accent-400'
-							: isNavActive('/', 'drive')
-								? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-								: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-					>
-						<HardDrive class="h-4 w-4 shrink-0 {isNavActive('/', 'drive') || sidebarDropTarget === 'root' ? 'text-accent-400' : ''}" />
-						<span class="truncate">{i18n.t('nav.files')}</span>
-					</a>
-					<a
-						href={navHref('recent')}
-						onclick={() => (mobileOpen = false)}
-						class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/', 'recent')
-							? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-							: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-					>
-						<Clock class="h-4 w-4 shrink-0 {isNavActive('/', 'recent') ? 'text-accent-400' : ''}" />
-						<span class="truncate">{i18n.t('nav.recent')}</span>
-					</a>
-					<a
-						href={navHref('starred')}
-						onclick={() => (mobileOpen = false)}
-						ondragover={(e) => onNavDragOver(e, 'starred')}
-						ondragleave={() => {
-							if (sidebarDropTarget === 'starred') sidebarDropTarget = null;
-						}}
-						ondrop={(e) => onNavDrop(e, 'starred')}
-						class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {sidebarDropTarget === 'starred'
-							? 'bg-amber-500/20 text-white ring-2 ring-amber-400'
-							: isNavActive('/', 'starred')
-								? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-								: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-					>
-						<Star class="h-4 w-4 shrink-0 {isNavActive('/', 'starred') || sidebarDropTarget === 'starred' ? 'text-amber-400' : ''}" />
-						<span class="truncate">{i18n.t('nav.starred')}</span>
-					</a>
-					<a
-						href={navHref('shared')}
-						onclick={() => (mobileOpen = false)}
-						class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/', 'shared')
-							? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-							: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-					>
-						<Users class="h-4 w-4 shrink-0 {isNavActive('/', 'shared') ? 'text-accent-400' : ''}" />
-						<span class="truncate">{i18n.t('nav.shared')}</span>
-					</a>
-					<a
-						href={navHref('trash')}
-						onclick={() => (mobileOpen = false)}
-						ondragover={(e) => onNavDragOver(e, 'trash')}
-						ondragleave={() => {
-							if (sidebarDropTarget === 'trash') sidebarDropTarget = null;
-						}}
-						ondrop={(e) => onNavDrop(e, 'trash')}
-						class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {sidebarDropTarget === 'trash'
-							? 'bg-rose-500/25 text-white ring-2 ring-rose-400'
-							: isNavActive('/', 'trash')
-								? 'bg-[#19253c] text-white shadow-xs ring-1 ring-rose-500/40'
-								: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-					>
-						<Trash2 class="h-4 w-4 shrink-0 {isNavActive('/', 'trash') || sidebarDropTarget === 'trash' ? 'text-rose-400' : ''}" />
-						<span class="truncate">{i18n.t('nav.trash')}</span>
-					</a>
-				</div>
-			</div>
-
-			{#if data.plugins?.notes !== false}
-				<div>
-					<p class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-						{i18n.t('nav.apps_section')}
-					</p>
-					<div class="space-y-1">
-						<a
-							href={activeWs ? `/notes?ws=${encodeURIComponent(activeWs.id)}` : '/notes'}
-							onclick={() => (mobileOpen = false)}
-							class="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/notes')
-								? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-								: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-						>
-							<span class="flex min-w-0 items-center gap-3">
-								<FileText class="h-4 w-4 shrink-0 {isNavActive('/notes') ? 'text-accent-400' : ''}" />
-								<span class="truncate">{i18n.t('nav.notes')}</span>
-							</span>
-							<span class="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-								.md
-							</span>
-						</a>
-					</div>
-				</div>
-			{/if}
-
-			{#if data.user.role === 'admin'}
-				<div>
-					<p class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-						{i18n.t('nav.admin_section')}
-					</p>
-					<div class="space-y-1">
-						<a
-							href="/admin"
-							onclick={() => (mobileOpen = false)}
-							class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/admin')
-								? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-								: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-						>
-							<Shield class="h-4 w-4 shrink-0 {isNavActive('/admin') ? 'text-accent-400' : ''}" />
-							<span class="truncate">{i18n.t('nav.admin_panel')}</span>
-						</a>
-						<a
-							href="/plugins"
-							onclick={() => (mobileOpen = false)}
-							class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/plugins')
-								? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-								: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-						>
-							<Puzzle class="h-4 w-4 shrink-0 {isNavActive('/plugins') ? 'text-accent-400' : ''}" />
-							<span class="truncate">{i18n.t('nav.plugins')}</span>
-						</a>
-						{#if data.plugins?.mc_servers !== false}
-							<a
-								href="/minecraft"
-								onclick={() => (mobileOpen = false)}
-								class="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/minecraft')
-									? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-									: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-							>
-								<span class="flex min-w-0 items-center gap-3">
-									<Server class="h-4 w-4 shrink-0 {isNavActive('/minecraft') ? 'text-accent-400' : ''}" />
-									<span class="truncate">{i18n.t('nav.mc_servers')}</span>
-								</span>
-								<span class="shrink-0 rounded-md bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent-300">
-									UI
-								</span>
-							</a>
-						{/if}
-					</div>
-				</div>
-			{/if}
-
-			<div>
-				<p class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-					{i18n.t('nav.preferences')}
-				</p>
+		<!-- Navigation (Explorer Only) -->
+		<nav class="flex-1 overflow-y-auto px-3 py-1">
+			<div class="space-y-1">
 				<a
-					href="/profile"
+					href={navHref('drive')}
 					onclick={() => (mobileOpen = false)}
-					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/profile')
+					ondragover={(e) => onNavDragOver(e, 'root')}
+					ondragleave={() => {
+						if (sidebarDropTarget === 'root') sidebarDropTarget = null;
+					}}
+					ondrop={(e) => onNavDrop(e, 'root')}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {sidebarDropTarget === 'root'
+						? 'bg-accent-500/25 text-white ring-2 ring-accent-400'
+						: isNavActive('/', 'drive')
+							? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+							: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+				>
+					<HardDrive class="h-4 w-4 shrink-0 {isNavActive('/', 'drive') || sidebarDropTarget === 'root' ? 'text-accent-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.files')}</span>
+				</a>
+				<a
+					href={navHref('photos')}
+					onclick={() => (mobileOpen = false)}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/', 'photos')
 						? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
 						: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
 				>
-					<Settings class="h-4 w-4 shrink-0 {isNavActive('/profile') ? 'text-accent-400' : ''}" />
-					<span class="truncate">{i18n.t('nav.settings')}</span>
+					<Image class="h-4 w-4 shrink-0 {isNavActive('/', 'photos') ? 'text-accent-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.photos')}</span>
+				</a>
+				<a
+					href={navHref('videos')}
+					onclick={() => (mobileOpen = false)}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/', 'videos')
+						? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+						: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+				>
+					<Film class="h-4 w-4 shrink-0 {isNavActive('/', 'videos') ? 'text-accent-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.videos')}</span>
+				</a>
+				<a
+					href={navHref('audio')}
+					onclick={() => (mobileOpen = false)}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/', 'audio')
+						? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+						: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+				>
+					<Music class="h-4 w-4 shrink-0 {isNavActive('/', 'audio') ? 'text-accent-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.audio')}</span>
+				</a>
+			</div>
+
+			<div class="my-3 border-t border-[#1a253a]"></div>
+
+			<div class="space-y-1">
+				<a
+					href={navHref('recent')}
+					onclick={() => (mobileOpen = false)}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/', 'recent')
+						? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+						: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+				>
+					<Clock class="h-4 w-4 shrink-0 {isNavActive('/', 'recent') ? 'text-accent-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.recent')}</span>
+				</a>
+				<a
+					href={navHref('starred')}
+					onclick={() => (mobileOpen = false)}
+					ondragover={(e) => onNavDragOver(e, 'starred')}
+					ondragleave={() => {
+						if (sidebarDropTarget === 'starred') sidebarDropTarget = null;
+					}}
+					ondrop={(e) => onNavDrop(e, 'starred')}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {sidebarDropTarget === 'starred'
+						? 'bg-amber-500/20 text-white ring-2 ring-amber-400'
+						: isNavActive('/', 'starred')
+							? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+							: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+				>
+					<Star class="h-4 w-4 shrink-0 {isNavActive('/', 'starred') || sidebarDropTarget === 'starred' ? 'text-amber-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.starred')}</span>
+				</a>
+				<a
+					href={navHref('shared')}
+					onclick={() => (mobileOpen = false)}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/', 'shared')
+						? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+						: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+				>
+					<Users class="h-4 w-4 shrink-0 {isNavActive('/', 'shared') ? 'text-accent-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.shared')}</span>
+				</a>
+				<a
+					href={navHref('trash')}
+					onclick={() => (mobileOpen = false)}
+					ondragover={(e) => onNavDragOver(e, 'trash')}
+					ondragleave={() => {
+						if (sidebarDropTarget === 'trash') sidebarDropTarget = null;
+					}}
+					ondrop={(e) => onNavDrop(e, 'trash')}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {sidebarDropTarget === 'trash'
+						? 'bg-rose-500/25 text-white ring-2 ring-rose-400'
+						: isNavActive('/', 'trash')
+							? 'bg-[#19253c] text-white shadow-xs ring-1 ring-rose-500/40'
+							: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+				>
+					<Trash2 class="h-4 w-4 shrink-0 {isNavActive('/', 'trash') || sidebarDropTarget === 'trash' ? 'text-rose-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.trash')}</span>
 				</a>
 			</div>
 		</nav>
 
-		<!-- Active Workspace Storage Quota Widget -->
-		<div class="mx-3 mb-3 rounded-xl border border-[#1f2d45] bg-[#131c2e] p-3">
-			{#if quotaStore.hasWorkspace}
-				<div class="mb-2 flex items-center justify-between gap-2 text-xs">
-					<span class="flex min-w-0 items-center gap-1.5 font-medium text-slate-300">
-						<Database class="h-3.5 w-3.5 shrink-0 text-accent-400" />
-						<span class="truncate">{quotaStore.workspaceName || 'Workspace'}</span>
-					</span>
-					<span class="shrink-0 font-mono text-[11px] text-slate-400">
-						{quotaStore.quotaBytes < 0 ? '∞' : `${quotaBarPercent}%`}
-					</span>
-				</div>
-				<div class="h-2 w-full overflow-hidden rounded-full bg-[#0b101b]">
-					{#if quotaBarPercent > 0}
-						<div
-							class="h-full rounded-full transition-all duration-500 {quotaBarPercent > 85
-								? 'bg-rose-500'
-								: quotaBarPercent > 65
-									? 'bg-amber-500'
-									: 'bg-accent-500'}"
-							style="width: {quotaBarPercent}%"
-						></div>
-					{/if}
-				</div>
-				<p class="mt-2 truncate text-[11px] text-slate-400">
-					<strong class="text-slate-200">{formatBytes(quotaStore.usedBytes)}</strong> {i18n.t('nav.of')}
-					{formatBytes(quotaStore.quotaBytes)}
-				</p>
-			{:else}
-				<div class="flex items-center gap-2 text-[11px] text-slate-400">
-					<Database class="h-3.5 w-3.5 shrink-0 text-slate-500" />
-					<span>{i18n.t('nav.quota_by_ws')}</span>
-				</div>
-			{/if}
-		</div>
-
-		<!-- User Footer -->
+		<!-- User Footer: Account Card (Left) + Gap + Settings Button (Right) -->
 		<div class="border-t border-[#1a253a] p-3 pb-safe">
-			<div class="flex items-center justify-between gap-2 rounded-xl bg-[#131c2e] p-2.5">
+			<div class="flex items-stretch gap-2">
+				<div class="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl bg-[#131c2e] p-2.5">
+					<a
+						href="/profile"
+						onclick={() => (mobileOpen = false)}
+						class="flex min-w-0 flex-1 items-center gap-2.5 hover:opacity-90"
+					>
+						{#if data.user.avatar_url}
+							<img
+								src={data.user.avatar_url}
+								alt={data.user.full_name}
+								class="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-white/10"
+							/>
+						{:else}
+							<div
+								class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+								style="background-color: {data.user.avatar_color}"
+							>
+								{getInitials(data.user.full_name)}
+							</div>
+						{/if}
+						<div class="min-w-0">
+							<p class="truncate text-xs font-semibold text-white">{data.user.full_name}</p>
+							<p class="truncate font-mono text-[10px] text-slate-400">@{data.user.username}</p>
+						</div>
+					</a>
+					<button
+						type="button"
+						onclick={logout}
+						class="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-400"
+						title={i18n.t('nav.sign_out')}
+						aria-label={i18n.t('nav.sign_out')}
+					>
+						<LogOut class="h-4 w-4" />
+					</button>
+				</div>
+
 				<a
 					href="/profile"
 					onclick={() => (mobileOpen = false)}
-					class="flex min-w-0 flex-1 items-center gap-2.5 hover:opacity-90"
+					class="flex shrink-0 items-center justify-center rounded-xl bg-[#131c2e] px-3 transition {isNavActive('/profile')
+						? 'text-accent-400 ring-1 ring-accent-500/40'
+						: 'text-slate-400 hover:bg-[#19253c] hover:text-white'}"
+					title={i18n.t('nav.settings')}
+					aria-label={i18n.t('nav.settings')}
 				>
-					{#if data.user.avatar_url}
-						<img
-							src={data.user.avatar_url}
-							alt={data.user.full_name}
-							class="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-white/10"
-						/>
-					{:else}
-						<div
-							class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
-							style="background-color: {data.user.avatar_color}"
-						>
-							{getInitials(data.user.full_name)}
-						</div>
-					{/if}
-					<div class="min-w-0">
-						<p class="truncate text-xs font-semibold text-white">{data.user.full_name}</p>
-						<p class="truncate font-mono text-[10px] text-slate-400">@{data.user.username}</p>
-					</div>
+					<Settings class="h-4 w-4" />
 				</a>
-				<button
-					type="button"
-					onclick={logout}
-					class="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
-					title="Sair"
-					aria-label="Sair"
-				>
-					<LogOut class="h-4 w-4" />
-				</button>
 			</div>
 		</div>
 	</aside>
@@ -592,22 +552,197 @@
 				{/if}
 			</button>
 
-			<a href="/profile" class="h-8 w-8 shrink-0 overflow-hidden rounded-full ring-1 ring-white/10">
-				{#if data.user.avatar_url}
-					<img src={data.user.avatar_url} alt={data.user.full_name} class="h-full w-full object-cover" />
-				{:else}
-					<div
-						class="flex h-full w-full items-center justify-center text-[11px] font-bold text-white"
-						style="background-color: {data.user.avatar_color}"
+			<div class="flex shrink-0 items-center gap-1.5">
+				{#if hasRightPanel}
+					<button
+						type="button"
+						onclick={() => toggleRightSidebar()}
+						class="shrink-0 rounded-lg p-2 text-slate-300 hover:bg-[#19253c]"
+						aria-label="Abrir painel de Apps e Administração"
 					>
-						{getInitials(data.user.full_name)}
-					</div>
+						<PanelRightOpen class="h-5 w-5" />
+					</button>
 				{/if}
-			</a>
+				<a href="/profile" class="h-8 w-8 shrink-0 overflow-hidden rounded-full ring-1 ring-white/10">
+					{#if data.user.avatar_url}
+						<img src={data.user.avatar_url} alt={data.user.full_name} class="h-full w-full object-cover" />
+					{:else}
+						<div
+							class="flex h-full w-full items-center justify-center text-[11px] font-bold text-white"
+							style="background-color: {data.user.avatar_color}"
+						>
+							{getInitials(data.user.full_name)}
+						</div>
+					{/if}
+				</a>
+			</div>
 		</header>
 
 		<main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
 			{@render children()}
 		</main>
+
+		<!-- Fixed Bottom Storage Status Bar (Dolphin-style, full width) -->
+		<footer class="flex shrink-0 items-center gap-3 border-t border-[#1a253a] bg-[#0e1525] px-4 py-2 text-xs">
+			{#if quotaStore.hasWorkspace}
+				<span class="flex shrink-0 items-center gap-1.5 font-medium text-slate-300">
+					<Database class="h-3.5 w-3.5 shrink-0 text-accent-400" />
+					<span class="hidden max-w-36 truncate sm:inline">{quotaStore.workspaceName || 'Workspace'}</span>
+				</span>
+				<div class="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-[#0b101b] ring-1 ring-[#1f2d45]">
+					{#if quotaBarPercent > 0}
+						<div
+							class="h-full rounded-full transition-all duration-500 {quotaBarPercent > 85
+								? 'bg-rose-500'
+								: quotaBarPercent > 65
+									? 'bg-amber-500'
+									: 'bg-accent-500'}"
+							style="width: {quotaBarPercent}%"
+						></div>
+					{/if}
+				</div>
+				<span class="shrink-0 font-mono text-[11px] text-slate-300">
+					<strong class="font-semibold text-white">{formatBytes(quotaStore.usedBytes)}</strong>
+					{i18n.t('nav.of')} {formatBytes(quotaStore.quotaBytes)}
+					<span class="ml-1 text-slate-400">({quotaStore.quotaBytes < 0 ? '∞' : `${quotaBarPercent}%`})</span>
+				</span>
+			{:else}
+				<span class="flex items-center gap-2 text-[11px] text-slate-400">
+					<Database class="h-3.5 w-3.5 shrink-0 text-slate-500" />
+					<span>{i18n.t('nav.quota_by_ws')}</span>
+				</span>
+			{/if}
+		</footer>
 	</div>
+
+	{#if hasRightPanel}
+		{#if rightOpen}
+			<button
+				type="button"
+				onclick={() => toggleRightSidebar(false)}
+				class="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs lg:hidden"
+				aria-label="Fechar painel lateral direito"
+			></button>
+		{/if}
+
+		{#if rightOpen}
+			<!-- Right Sidebar (Apps & Administration, collapsible on Desktop & Mobile) -->
+			<aside class="fixed inset-y-0 right-0 z-40 flex w-[80vw] max-w-68 shrink-0 flex-col border-l border-[#1a253a] bg-[#0e1525] lg:static lg:w-60">
+				<div class="flex items-center justify-between border-b border-[#1a253a] px-3.5 py-3">
+					<span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+						Extras
+					</span>
+					<button
+						type="button"
+						onclick={() => toggleRightSidebar(false)}
+						class="rounded-lg p-1.5 text-slate-400 transition hover:bg-[#19253c] hover:text-white"
+						title="Ocultar painel direito"
+						aria-label="Ocultar painel direito"
+					>
+						<PanelRightClose class="h-4 w-4" />
+					</button>
+				</div>
+
+				<nav class="flex-1 overflow-y-auto px-3 py-3">
+					{#if data.plugins?.notes !== false || (data.user.role === 'admin' && data.plugins?.mc_servers !== false)}
+						<div>
+							<p class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+								{i18n.t('nav.apps_section')}
+							</p>
+							<div class="space-y-1">
+								{#if data.plugins?.notes !== false}
+									<a
+										href={activeWs ? `/notes?ws=${encodeURIComponent(activeWs.id)}` : '/notes'}
+										onclick={() => {
+											if (typeof window !== 'undefined' && window.innerWidth < 1024) toggleRightSidebar(false);
+										}}
+										class="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/notes')
+											? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+											: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+									>
+										<span class="flex min-w-0 items-center gap-3">
+											<FileText class="h-4 w-4 shrink-0 {isNavActive('/notes') ? 'text-accent-400' : ''}" />
+											<span class="truncate">{i18n.t('nav.notes')}</span>
+										</span>
+										<span class="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+											.md
+										</span>
+									</a>
+								{/if}
+								{#if data.user.role === 'admin' && data.plugins?.mc_servers !== false}
+									<a
+										href="/minecraft"
+										onclick={() => {
+											if (typeof window !== 'undefined' && window.innerWidth < 1024) toggleRightSidebar(false);
+										}}
+										class="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/minecraft')
+											? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+											: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+									>
+										<span class="flex min-w-0 items-center gap-3">
+											<Server class="h-4 w-4 shrink-0 {isNavActive('/minecraft') ? 'text-accent-400' : ''}" />
+											<span class="truncate">{i18n.t('nav.mc_servers')}</span>
+										</span>
+										<span class="shrink-0 rounded-md bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent-300">
+											UI
+										</span>
+									</a>
+								{/if}
+							</div>
+						</div>
+					{/if}
+
+					{#if data.user.role === 'admin'}
+						{#if data.plugins?.notes !== false || data.plugins?.mc_servers !== false}
+							<div class="my-3 border-t border-[#1a253a]"></div>
+						{/if}
+						<div>
+							<p class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+								{i18n.t('nav.admin_section')}
+							</p>
+							<div class="space-y-1">
+								<a
+									href="/admin"
+									onclick={() => {
+										if (typeof window !== 'undefined' && window.innerWidth < 1024) toggleRightSidebar(false);
+									}}
+									class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/admin')
+										? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+										: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+								>
+									<Shield class="h-4 w-4 shrink-0 {isNavActive('/admin') ? 'text-accent-400' : ''}" />
+									<span class="truncate">{i18n.t('nav.admin_panel')}</span>
+								</a>
+								<a
+									href="/plugins"
+									onclick={() => {
+										if (typeof window !== 'undefined' && window.innerWidth < 1024) toggleRightSidebar(false);
+									}}
+									class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/plugins')
+										? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+										: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+								>
+									<Puzzle class="h-4 w-4 shrink-0 {isNavActive('/plugins') ? 'text-accent-400' : ''}" />
+									<span class="truncate">{i18n.t('nav.plugins')}</span>
+								</a>
+							</div>
+						</div>
+					{/if}
+				</nav>
+			</aside>
+		{:else}
+			<!-- Collapsed Right Sidebar Rail on Desktop -->
+			<div class="hidden w-10 shrink-0 flex-col items-center border-l border-[#1a253a] bg-[#0e1525] py-3 lg:flex">
+				<button
+					type="button"
+					onclick={() => toggleRightSidebar(true)}
+					class="rounded-lg p-1.5 text-slate-400 transition hover:bg-[#19253c] hover:text-white"
+					title="Mostrar painel direito"
+					aria-label="Mostrar painel direito"
+				>
+					<PanelRightOpen class="h-4 w-4" />
+				</button>
+			</div>
+		{/if}
+	{/if}
 </div>

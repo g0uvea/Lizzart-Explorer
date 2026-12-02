@@ -9,10 +9,6 @@
 	import { toast } from '$lib/stores/toast.svelte';
 	import { formatBytes, formatDate, getFileCategory, isPreviewable } from '$lib/utils';
 	import FileIcon from '$lib/components/explorer/FileIcon.svelte';
-	import PreviewModal from '$lib/components/explorer/PreviewModal.svelte';
-	import ImageCropModal from '$lib/components/explorer/ImageCropModal.svelte';
-	import ShareModal from '$lib/components/explorer/ShareModal.svelte';
-	import MoveModal from '$lib/components/explorer/MoveModal.svelte';
 	import {
 		Upload,
 		FolderPlus,
@@ -53,9 +49,13 @@
 	let activeWsId = $derived(activeWs?.id ?? null);
 
 	let nodes = $state<StorageNode[]>([]);
-	let breadcrumbs = $state<BreadcrumbItem[]>([]);
+	let breadcrumbs = $state<BreadcrumbItem[]>([
+		{ id: null, name: workspaceStore.active?.name || 'Arquivos' }
+	]);
 	let currentPermission = $state<'owner' | 'editor' | 'viewer'>('viewer');
-	let loading = $state(true);
+	let loading = $state(false);
+	let hasLoadedOnce = $state(false);
+	let loadSeq = 0;
 
 	let searchQuery = $state('');
 	let debouncedSearch = $state('');
@@ -145,6 +145,7 @@
 	}
 
 	async function loadNodes() {
+		const seq = ++loadSeq;
 		selectedIds = new Set();
 		contextMenu = null;
 
@@ -153,6 +154,7 @@
 			breadcrumbs = [{ id: null, name: 'Sem Workspace' }];
 			currentPermission = 'viewer';
 			loading = false;
+			hasLoadedOnce = true;
 			return;
 		}
 
@@ -168,6 +170,7 @@
 
 			const res = await fetch(`/api/files?${params.toString()}`);
 			const payload = await res.json();
+			if (seq !== loadSeq) return;
 			if (!res.ok) {
 				toast.error(payload.error || 'Erro ao carregar arquivos.');
 				return;
@@ -180,9 +183,14 @@
 				workspaceStore.updateActiveUsage(payload.quota.used_bytes, payload.quota.quota_bytes);
 			}
 		} catch {
-			toast.error('Erro de conexão ao listar arquivos.');
+			if (seq === loadSeq) {
+				toast.error('Erro de conexão ao listar arquivos.');
+			}
 		} finally {
-			loading = false;
+			if (seq === loadSeq) {
+				loading = false;
+				hasLoadedOnce = true;
+			}
 		}
 	}
 
@@ -289,12 +297,64 @@
 			itemsToDrag = [node];
 		}
 
-		dragStore.start(itemsToDrag);
 		if (e.dataTransfer) {
 			e.dataTransfer.effectAllowed = 'move';
 			e.dataTransfer.setData(LIZZART_DRAG_MIME, JSON.stringify(itemsToDrag.map((i) => i.id)));
 			e.dataTransfer.setData('text/plain', itemsToDrag.map((i) => i.name).join(', '));
+
+			if (typeof document !== 'undefined') {
+				const ghost = document.createElement('div');
+				ghost.style.cssText =
+					'position:fixed;top:-1000px;left:-1000px;z-index:9999;pointer-events:none;' +
+					'display:inline-flex;align-items:center;gap:10px;max-width:260px;' +
+					'padding:8px 14px;border-radius:12px;background:#131c2e;border:1px solid #2a3b58;' +
+					'box-shadow:0 12px 28px rgba(0,0,0,0.45);color:#f8fafc;' +
+					'font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:13px;font-weight:600;';
+
+				const cat = node.type === 'folder' ? 'folder' : getFileCategory('file', node.mime_type, node.name);
+				const badgeBg =
+					cat === 'folder'
+						? '#059669'
+						: cat === 'image'
+							? '#e11d48'
+							: cat === 'video'
+								? '#7c3aed'
+								: cat === 'audio'
+									? '#0284c7'
+									: '#475569';
+
+				const badge = document.createElement('span');
+				badge.style.cssText = `display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;background:${badgeBg};color:#fff;flex-shrink:0;font-size:11px;font-weight:700;`;
+				badge.textContent =
+					cat === 'folder'
+						? '📁'
+						: cat === 'image'
+							? '🖼'
+							: cat === 'video'
+								? '🎬'
+								: cat === 'audio'
+									? '🎵'
+									: '📄';
+
+				const label = document.createElement('span');
+				label.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+				label.textContent = itemsToDrag.length === 1 ? node.name : `${itemsToDrag.length} itens`;
+
+				ghost.appendChild(badge);
+				ghost.appendChild(label);
+				document.body.appendChild(ghost);
+				e.dataTransfer.setDragImage(ghost, 20, 20);
+
+				requestAnimationFrame(() => {
+					ghost.remove();
+					dragStore.start(itemsToDrag);
+				});
+				return;
+			}
 		}
+		requestAnimationFrame(() => {
+			dragStore.start(itemsToDrag);
+		});
 	}
 
 	function onNodeDragEnd() {
@@ -324,7 +384,20 @@
 		e.stopPropagation();
 		dropHoverFolderId = null;
 
-		const items = dragStore.draggingNodes.filter((n) => n.id !== targetFolder.id);
+		let sourceItems = dragStore.draggingNodes;
+		if (sourceItems.length === 0 && e.dataTransfer) {
+			try {
+				const raw = e.dataTransfer.getData(LIZZART_DRAG_MIME);
+				if (raw) {
+					const ids = new Set(JSON.parse(raw) as string[]);
+					sourceItems = nodes.filter((n) => ids.has(n.id));
+				}
+			} catch {
+				// ignore malformed drag payload
+			}
+		}
+
+		const items = sourceItems.filter((n) => n.id !== targetFolder.id);
 		dragStore.end();
 		if (items.length === 0) return;
 
@@ -460,6 +533,30 @@
 		window.removeEventListener('mouseup', onMarqueeUp);
 	}
 
+	function computeMenuPosition(
+		preferredX: number,
+		flippedX: number,
+		preferredY: number,
+		flippedY: number,
+		menuWidth = 236,
+		menuHeight = 360
+	): { x: number; y: number } {
+		const pad = 10;
+		const x =
+			preferredX + menuWidth <= window.innerWidth - pad
+				? preferredX
+				: flippedX >= pad
+					? flippedX
+					: window.innerWidth - menuWidth - pad;
+		const y =
+			preferredY + menuHeight <= window.innerHeight - pad
+				? preferredY
+				: flippedY >= pad
+					? flippedY
+					: window.innerHeight - menuHeight - pad;
+		return { x: Math.max(8, x), y: Math.max(8, y) };
+	}
+
 	function openContextMenu(e: MouseEvent, targetNode: StorageNode | null) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -471,14 +568,16 @@
 
 		const menuWidth = 236;
 		const menuHeight = 360;
-		const x = Math.min(e.clientX, window.innerWidth - menuWidth - 10);
-		const y = Math.min(e.clientY, window.innerHeight - menuHeight - 10);
+		const { x, y } = computeMenuPosition(
+			e.clientX + 10,
+			e.clientX - menuWidth - 10,
+			e.clientY + 6,
+			e.clientY - menuHeight - 6,
+			menuWidth,
+			menuHeight
+		);
 
-		contextMenu = {
-			x: Math.max(8, x),
-			y: Math.max(8, y),
-			targetNode
-		};
+		contextMenu = { x, y, targetNode };
 	}
 
 	function openMenuFromButton(e: MouseEvent, node: StorageNode) {
@@ -489,13 +588,15 @@
 		}
 		const menuWidth = 236;
 		const menuHeight = 360;
-		const x = Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 10);
-		const y = Math.min(rect.bottom + 4, window.innerHeight - menuHeight - 10);
-		contextMenu = {
-			x: Math.max(8, x),
-			y: Math.max(8, y),
-			targetNode: node
-		};
+		const { x, y } = computeMenuPosition(
+			rect.right + 10,
+			rect.left - menuWidth - 10,
+			rect.top,
+			rect.bottom - menuHeight,
+			menuWidth,
+			menuHeight
+		);
+		contextMenu = { x, y, targetNode: node };
 	}
 
 	function runMenuAction(action: (node: StorageNode | null, multi: StorageNode[]) => void) {
@@ -523,7 +624,11 @@
 	}
 
 	function onExternalDragOver(e: DragEvent) {
-		if (isInternalDrag(e)) return;
+		if (isInternalDrag(e)) {
+			e.preventDefault();
+			if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+			return;
+		}
 		if (!e.dataTransfer?.types.includes('Files')) return;
 		e.preventDefault();
 		if (canWriteHere) externalDragOver = true;
@@ -777,11 +882,16 @@
 		bind:this={fileInputEl}
 		type="file"
 		multiple
-		class="hidden"
+		tabindex="-1"
+		aria-hidden="true"
+		class="sr-only"
 		onchange={(e) => {
 			const input = e.currentTarget;
-			if (input.files) uploadFiles(input.files);
-			input.value = '';
+			const files = input.files ? Array.from(input.files) : [];
+			if (files.length > 0) uploadFiles(files);
+			setTimeout(() => {
+				input.value = '';
+			}, 0);
 		}}
 	/>
 
@@ -849,7 +959,7 @@
 					<button
 						type="button"
 						onclick={() => fileInputEl?.click()}
-						class="inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-accent-600 px-3 py-2.5 text-xs font-semibold text-white shadow-lg shadow-accent-600/25 transition hover:bg-accent-500 sm:flex-none sm:px-4 sm:text-sm"
+						class="inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-accent-600 px-3 py-2.5 text-xs font-semibold text-white shadow-lg shadow-accent-600/25 transition hover:bg-accent-700 sm:flex-none sm:px-4 sm:text-sm"
 					>
 						<Upload class="h-4 w-4 shrink-0" />
 						<span class="truncate">Upload</span>
@@ -987,10 +1097,14 @@
 			{/if}
 
 			{#if loading}
-				<div class="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
-					{#each Array(6) as _, i (i)}
-						<div class="h-32 animate-pulse rounded-2xl border border-[#1a253a] bg-[#131c2e]/60 sm:h-36"></div>
-					{/each}
+				<div class="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5 overflow-hidden bg-accent-500/20">
+					<div class="h-full w-1/3 animate-pulse rounded-full bg-accent-400"></div>
+				</div>
+			{/if}
+
+			{#if !hasLoadedOnce && loading}
+				<div class="flex flex-1 items-center justify-center py-14 text-xs text-slate-400">
+					Carregando...
 				</div>
 			{:else if nodes.length === 0}
 				<div class="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-[#233047] bg-[#0e1525]/50 px-4 py-14 text-center sm:py-20">
@@ -1000,6 +1114,12 @@
 					<h3 class="text-base font-semibold text-white">
 						{#if debouncedSearch}
 							Nenhum resultado para "{debouncedSearch}"
+						{:else if view === 'photos'}
+							Nenhuma foto encontrada
+						{:else if view === 'videos'}
+							Nenhum vídeo encontrado
+						{:else if view === 'audio'}
+							Nenhum áudio encontrado
 						{:else if view === 'trash'}
 							A lixeira desta workspace está vazia
 						{:else if view === 'starred'}
@@ -1042,7 +1162,7 @@
 					{/if}
 				</div>
 			{:else if displayMode === 'grid'}
-				<div class="grid grid-cols-2 gap-3 pb-6 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+				<div class="grid grid-cols-2 gap-3 pb-6 sm:grid-cols-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
 					{#each nodes as node (node.id)}
 						{@const isSelected = selectedIds.has(node.id)}
 						{@const isDragging = dragStore.draggingIds.has(node.id)}
@@ -1062,8 +1182,13 @@
 							ondragstart={(e) => onNodeDragStart(e, node)}
 							ondragend={onNodeDragEnd}
 							ondragover={(e) => onFolderDragOver(e, node)}
-							ondragleave={() => {
-								if (dropHoverFolderId === node.id) dropHoverFolderId = null;
+							ondragleave={(e) => {
+								if (
+									dropHoverFolderId === node.id &&
+									!e.currentTarget.contains(e.relatedTarget as Node | null)
+								) {
+									dropHoverFolderId = null;
+								}
 							}}
 							ondrop={(e) => onFolderDrop(e, node)}
 							onclick={(e) => handleNodeClick(node, e)}
@@ -1106,7 +1231,7 @@
 								{/if}
 
 								{#if isDropTarget}
-									<div class="absolute inset-0 flex items-center justify-center bg-accent-600/25 text-xs font-semibold text-white backdrop-blur-[1px]">
+									<div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-accent-600/25 text-xs font-semibold text-white backdrop-blur-[1px]">
 										Soltar aqui
 									</div>
 								{/if}
@@ -1142,15 +1267,17 @@
 											e.stopPropagation();
 											toggleStar(node);
 										}}
-										class="absolute top-2 right-2 rounded-lg bg-black/55 p-1.5 transition hover:bg-black/80"
+										class="group/star absolute top-0.5 right-0.5 flex min-h-11 min-w-11 items-center justify-center rounded-xl"
 										title={node.is_starred ? 'Remover dos favoritos' : 'Favoritar'}
 										aria-label={node.is_starred ? 'Remover dos favoritos' : 'Favoritar'}
 									>
-										<Star
-											class="h-3.5 w-3.5 {node.is_starred
-												? 'fill-amber-400 text-amber-400'
-												: 'text-slate-300'}"
-										/>
+										<span class="rounded-lg bg-black/55 p-1.5 transition group-hover/star:bg-black/80">
+											<Star
+												class="h-3.5 w-3.5 {node.is_starred
+													? 'fill-amber-400 text-amber-400'
+													: 'text-slate-300'}"
+											/>
+										</span>
 									</button>
 								{/if}
 							</div>
@@ -1177,53 +1304,6 @@
 									>
 										<MoreVertical class="h-4 w-4" />
 									</button>
-								</div>
-
-								<div class="mt-2.5 hidden flex-wrap items-center gap-1 border-t border-[#1f2d45] pt-2 sm:flex">
-									{#if node.is_trashed}
-										<button
-											type="button"
-											onclick={(e) => {
-												e.stopPropagation();
-												restoreNode(node);
-											}}
-											class="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-accent-500/15 py-1 text-[11px] font-medium text-accent-300 hover:bg-accent-500/25"
-										>
-											<RotateCcw class="h-3.5 w-3.5" /> Restaurar
-										</button>
-										{#if node.permission === 'owner'}
-											<button
-												type="button"
-												onclick={(e) => {
-													e.stopPropagation();
-													deletePermanent(node);
-												}}
-												class="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-rose-500/15 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/25"
-											>
-												<Trash2 class="h-3.5 w-3.5" /> Excluir
-											</button>
-										{/if}
-									{:else}
-										{#if node.type === 'folder'}
-											<button type="button" onclick={(e) => { e.stopPropagation(); openFolder(node.id); }} class="rounded-lg p-1.5 text-slate-400 hover:bg-[#22304c] hover:text-white" title="Abrir pasta"><FolderOpen class="h-3.5 w-3.5" /></button>
-										{:else}
-											{#if isPreviewable(node.mime_type, node.name)}
-												<button type="button" onclick={(e) => { e.stopPropagation(); previewNode = node; }} class="rounded-lg p-1.5 text-slate-400 hover:bg-[#22304c] hover:text-white" title="Visualizar"><Eye class="h-3.5 w-3.5" /></button>
-											{/if}
-											{#if canCropNode(node)}
-												<button type="button" onclick={(e) => { e.stopPropagation(); cropNode = node; }} class="rounded-lg p-1.5 text-slate-400 hover:bg-accent-500/20 hover:text-accent-300" title="Recortar bordas"><Crop class="h-3.5 w-3.5" /></button>
-											{/if}
-											<button type="button" onclick={(e) => { e.stopPropagation(); downloadNode(node); }} class="rounded-lg p-1.5 text-slate-400 hover:bg-[#22304c] hover:text-white" title="Baixar"><Download class="h-3.5 w-3.5" /></button>
-										{/if}
-										{#if node.permission === 'owner'}
-											<button type="button" onclick={(e) => { e.stopPropagation(); shareNode = node; }} class="rounded-lg p-1.5 text-slate-400 hover:bg-accent-500/20 hover:text-accent-300" title="Compartilhar"><Share2 class="h-3.5 w-3.5" /></button>
-										{/if}
-										{#if node.permission === 'owner' || node.permission === 'editor'}
-											<button type="button" onclick={(e) => { e.stopPropagation(); moveNodes = [node]; }} class="rounded-lg p-1.5 text-slate-400 hover:bg-[#22304c] hover:text-white" title="Mover"><FolderInput class="h-3.5 w-3.5" /></button>
-											<button type="button" onclick={(e) => { e.stopPropagation(); renameNode = node; renameValue = node.name; }} class="rounded-lg p-1.5 text-slate-400 hover:bg-[#22304c] hover:text-white" title="Renomear"><Pencil class="h-3.5 w-3.5" /></button>
-											<button type="button" onclick={(e) => { e.stopPropagation(); trashNode(node); }} class="ml-auto rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400" title="Lixeira"><Trash2 class="h-3.5 w-3.5" /></button>
-										{/if}
-									{/if}
 								</div>
 							</div>
 						</div>
@@ -1252,8 +1332,13 @@
 									ondragstart={(e) => onNodeDragStart(e, node)}
 									ondragend={onNodeDragEnd}
 									ondragover={(e) => onFolderDragOver(e, node)}
-									ondragleave={() => {
-										if (dropHoverFolderId === node.id) dropHoverFolderId = null;
+									ondragleave={(e) => {
+										if (
+											dropHoverFolderId === node.id &&
+											!e.currentTarget.contains(e.relatedTarget as Node | null)
+										) {
+											dropHoverFolderId = null;
+										}
 									}}
 									ondrop={(e) => onFolderDrop(e, node)}
 									onclick={(e) => handleNodeClick(node, e)}
@@ -1525,37 +1610,45 @@
 {/if}
 
 {#if previewNode}
-	<PreviewModal
-		node={previewNode}
-		onClose={() => (previewNode = null)}
-		onRequestCrop={(n) => {
-			previewNode = null;
-			cropNode = n;
-		}}
-	/>
+	{#await import('$lib/components/explorer/PreviewModal.svelte') then { default: PreviewModal }}
+		<PreviewModal
+			node={previewNode}
+			onClose={() => (previewNode = null)}
+			onRequestCrop={(n) => {
+				previewNode = null;
+				cropNode = n;
+			}}
+		/>
+	{/await}
 {/if}
 
 {#if cropNode}
-	<ImageCropModal
-		node={cropNode}
-		onClose={() => (cropNode = null)}
-		onSaved={loadNodes}
-	/>
+	{#await import('$lib/components/explorer/ImageCropModal.svelte') then { default: ImageCropModal }}
+		<ImageCropModal
+			node={cropNode}
+			onClose={() => (cropNode = null)}
+			onSaved={loadNodes}
+		/>
+	{/await}
 {/if}
 
 {#if shareNode}
-	<ShareModal
-		node={shareNode}
-		onClose={() => (shareNode = null)}
-		onUpdated={loadNodes}
-	/>
+	{#await import('$lib/components/explorer/ShareModal.svelte') then { default: ShareModal }}
+		<ShareModal
+			node={shareNode}
+			onClose={() => (shareNode = null)}
+			onUpdated={loadNodes}
+		/>
+	{/await}
 {/if}
 
 {#if moveNodes}
-	<MoveModal
-		nodes={moveNodes}
-		workspaceId={moveNodes[0]?.workspace_id || activeWsId || ''}
-		onClose={() => (moveNodes = null)}
-		onMoved={loadNodes}
-	/>
+	{#await import('$lib/components/explorer/MoveModal.svelte') then { default: MoveModal }}
+		<MoveModal
+			nodes={moveNodes}
+			workspaceId={moveNodes[0]?.workspace_id || activeWsId || ''}
+			onClose={() => (moveNodes = null)}
+			onMoved={loadNodes}
+		/>
+	{/await}
 {/if}

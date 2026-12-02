@@ -93,6 +93,9 @@ const DICTIONARY = {
 		// Sidebar & Layout
 		'nav.storage': 'Storage',
 		'nav.files': 'Files',
+		'nav.photos': 'Photos',
+		'nav.videos': 'Videos',
+		'nav.audio': 'Audio',
 		'nav.recent': 'Recent',
 		'nav.starred': 'Starred',
 		'nav.shared': 'Shared',
@@ -239,6 +242,9 @@ const DICTIONARY = {
 		// Sidebar & Layout
 		'nav.storage': 'Armazenamento',
 		'nav.files': 'Arquivos',
+		'nav.photos': 'Fotos',
+		'nav.videos': 'Vídeos',
+		'nav.audio': 'Áudios',
 		'nav.recent': 'Recentes',
 		'nav.starred': 'Favoritos',
 		'nav.shared': 'Compartilhados',
@@ -385,6 +391,9 @@ const DICTIONARY = {
 		// Sidebar & Layout
 		'nav.storage': 'Almacenamiento',
 		'nav.files': 'Archivos',
+		'nav.photos': 'Fotos',
+		'nav.videos': 'Videos',
+		'nav.audio': 'Audios',
 		'nav.recent': 'Recientes',
 		'nav.starred': 'Favoritos',
 		'nav.shared': 'Compartidos',

@@ -167,10 +167,21 @@
 
 <div
 	class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 sm:p-4"
+	onclick={(e) => {
+		if (e.target === e.currentTarget) onClose();
+	}}
+	onkeydown={(e) => {
+		if (e.key === 'Escape') onClose();
+	}}
+	tabindex="-1"
 	role="dialog"
 	aria-modal="true"
 >
-	<div class="relative flex max-h-[95dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#233047] bg-[#111929] shadow-2xl">
+	<div
+		class="relative flex max-h-[95dvh] flex-col overflow-hidden rounded-2xl border border-[#233047] bg-[#111929] shadow-2xl {category === 'image'
+			? 'w-fit min-w-[min(94vw,420px)] max-w-[96vw] sm:max-w-[90vw] lg:max-w-5xl'
+			: 'w-full max-w-5xl'}"
+	>
 		<!-- HEADER: Title + File Info (with Additional Info dropdown containing SHA-256) + New Tab + Download + Close -->
 		<div class="relative flex flex-col gap-2.5 border-b border-[#1f2d45] bg-[#111929] px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
 			<div class="flex min-w-0 items-start justify-between gap-2 sm:flex-1">
@@ -457,14 +468,14 @@
 			</div>
 		{:else}
 			<!-- Non-video content preview area -->
-			<div class="flex-1 overflow-auto bg-[#080c14] p-4">
+			<div class="flex-1 overflow-auto bg-[#080c14] {category === 'image' ? 'p-2 sm:p-3' : 'p-4'}">
 				{#if category === 'image'}
-					<div class="flex min-h-[340px] items-center justify-center overflow-auto">
+					<div class="flex max-h-[78dvh] min-h-[160px] items-center justify-center overflow-auto">
 						<img
 							src={contentUrl}
 							alt={node.name}
 							style="transform: scale({zoom}); transform-origin: center;"
-							class="max-h-[72vh] rounded-lg object-contain shadow-2xl transition-transform duration-150"
+							class="max-h-[75dvh] max-w-full rounded-lg object-contain shadow-2xl transition-transform duration-150"
 						/>
 					</div>
 				{:else if category === 'audio'}
