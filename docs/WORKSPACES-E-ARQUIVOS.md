@@ -22,10 +22,10 @@ No Lizzart Explorer, **usuários** e **workspaces** são entidades totalmente se
 
 ## 2. Explorador de Arquivos
 
-- **Modos de visualização**: Grade e Lista (preferência salva no perfil do usuário).
-- **Seleção múltipla**: retângulo de seleção (marquee) no desktop, `Ctrl/Cmd + Clique`, `Shift + Clique`, `Ctrl/Cmd + A` e menu de ações em lote.
-- **Mobile-first**: em telas pequenas (`< 640px`), o menu de contexto abre como **Bottom Sheet** com toque confortável, e a barra de breadcrumbs rola horizontalmente sem quebrar o layout.
-- **Drag & Drop**: arraste arquivos do sistema operacional para upload ou arraste itens internos entre pastas, breadcrumbs e atalhos da barra lateral (Raiz, Favoritos, Lixeira).
+- **Modos de visualização**: Grade, Lista e filtros rápidos de mídia (**Fotos**, **Vídeos** e **Áudios**).
+- **Seleção múltipla**: retângulo de seleção (marquee) no desktop (com leitura geométrica otimizada via `requestAnimationFrame`), `Ctrl/Cmd + Clique`, `Shift + Clique`, `Ctrl/Cmd + A` e menu de ações em lote.
+- **Mobile-first & Acessibilidade**: em telas pequenas (`< 640px`), o menu de contexto abre como **Bottom Sheet**, os alvos de toque seguem o mínimo de `44×44px`, os diálogos usam modais customizados (`DialogModal`) e a barra de armazenamento fica fixa no rodapé.
+- **Drag & Drop**: arraste arquivos do sistema operacional para upload ou arraste itens internos (com pílula compacta estilo Google Drive) entre pastas, breadcrumbs e atalhos da barra lateral (Raiz, Favoritos, Lixeira).
 - **Visualização & Edição**:
   - Player customizado de vídeo e áudio, visualizador de imagens/GIFs com zoom, PDFs e arquivos de código/texto.
   - **Editor de Recorte Lossless (PNG)**: recorte manual com suporte a toque ou detecção automática de bordas pretas, salvando como cópia ou substituindo o original sem perda de qualidade.
@@ -51,9 +51,11 @@ O gerenciador de transferências (`src/lib/stores/transfers.svelte.ts`) foi proj
 ### Resiliência a Queda de Energia / Rede
 
 - **No Upload**:
-  1. Cada bloco é transmitido em streaming direto para o arquivo `.part` no disco, validado por **SHA-256** (`X-Chunk-SHA256`) e sincronizado fisicamente com `handle.datasync()`.
-  2. Se ocorrer queda de energia ou reinício do servidor no meio de um bloco, o endpoint `/api/files/upload/init` calcula o offset durável confirmado `min(tamanho_em_disco, uploaded_bytes_db)` e trunca qualquer byte parcial não confirmado (`truncateTempFile`), retomando do byte exato.
-  3. Ao reabrir o navegador após queda de energia, `GET /api/files/upload/pending` lista os uploads interrompidos na fila de transferências; basta selecionar o arquivo novamente para continuar exatamente de onde parou.
+  1. Antes de iniciar, `/api/files/upload/init` valida reserva mínima de **512 MB livres em disco** (`ENOSPC` guard) e soma uploads ativos em andamento na cota da workspace.
+  2. Cada bloco é transmitido em streaming direto para o arquivo `.part` no disco, validado por **SHA-256** (`X-Chunk-SHA256`) e sincronizado fisicamente com `handle.datasync()`.
+  3. Se ocorrer queda de energia ou reinício do servidor no meio de um bloco, `/api/files/upload/init` calcula o offset durável confirmado `min(tamanho_em_disco, uploaded_bytes_db)` e trunca qualquer byte parcial não confirmado (`truncateTempFile`), retomando do byte exato.
+  4. A finalização (`POST /api/files/upload/[uploadId]/complete`) é **transacional no MariaDB e idempotente** em caso de queda de rede na resposta.
+  5. Ao reconectar a rede (`online`), transferências pausadas por erro de conexão retomam automaticamente; após queda de energia, `GET /api/files/upload/pending` lista os uploads interrompidos na fila.
 - **No Download**:
   1. Cada bloco baixado via HTTP `Range` (`206 Partial Content`) é gravado imediatamente no **IndexedDB** do navegador (`src/lib/stores/transferPersistence.ts`), evitando manter gigabytes na memória RAM.
   2. Os metadados incluem o `ETag` (`sha256` do arquivo) e o cabeçalho `If-Range` — se o arquivo for alterado no servidor antes da retomada, o download reinicia com segurança; caso contrário, continua exatamente do último byte salvo mesmo após recarregar a página ou cair a energia.

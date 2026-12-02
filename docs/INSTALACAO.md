@@ -19,7 +19,18 @@ docker --version
 
 ---
 
-## 2. Importar a Imagem Docker
+## 2. Obter ou Importar a Imagem Docker
+
+### Opção 1: Baixar direto do GitHub Packages (`ghcr.io`)
+
+A imagem oficial é compilada e publicada automaticamente a cada atualização na branch `main`:
+
+```bash
+docker pull ghcr.io/g0uvea/lizzart-explorer:latest
+docker tag ghcr.io/g0uvea/lizzart-explorer:latest lizzart-explorer:latest
+```
+
+### Opção 2: Importar arquivo `.tar.gz` offline
 
 Coloque o arquivo **`lizzart-explorer-allinone.tar.gz`** (e, se enviado junto, o `.sha256`) na máquina onde o servidor vai rodar.
 

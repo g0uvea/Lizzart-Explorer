@@ -9,13 +9,14 @@ Com o Lizzart Explorer, você organiza arquivos em **Workspaces** compartilhadas
 ## O que você encontra no sistema
 
 - **Workspaces Independentes**: os arquivos pertencem aos espaços de trabalho, não a um único usuário. Se uma conta for removida, **nenhum arquivo é perdido**. Cada pessoa pode ter papel de **Gestor**, **Editor** ou **Leitor** em cada workspace.
-- **Transferências que não perdem progresso**: uploads e downloads de arquivos grandes são feitos em blocos e **retomam de onde pararam** se a internet cair ou o computador desligar.
-- **Visualizador e Editor Integrados**: assista a vídeos, ouça áudios, leia PDFs/textos e recorte imagens PNG sem perda de qualidade direto no navegador.
+- **Transferências Resilientes e Auto-Retomáveis**: uploads e downloads de arquivos grandes são feitos em blocos (8 MB → 20 MB), verificados por SHA-256, sincronizados com `datasync()`, retomam automaticamente ao reconectar a rede e finalizam com transação atômica e proteção contra disco cheio.
+- **Visualizador, Mídias & Editor Integrados**: filtros rápidos de **Fotos**, **Vídeos** e **Áudios**, thumbnails e avatares otimizados (WebP/JPEG leve), player de vídeo/áudio, leitura de PDFs/textos/Markdown e recorte de imagens PNG sem perda de qualidade.
+- **Extras & Apps Integrados**: barra lateral direita retrátil (**Extras**) com aplicativo de **Anotações** em Markdown ao vivo e gerenciamento de instâncias **Minecraft**, além do Painel Admin e Plugins.
 - **Compartilhamento Flexível**: compartilhe com usuários da equipe (`@usuário`) ou gere links públicos com senha, data de expiração e limite de downloads.
-- **Funciona bem no PC e no Celular**: interface responsiva com seleção múltipla, arrastar e soltar (drag-and-drop) e menu adaptado para telas pequenas.
-- **Segurança Completa**: senhas protegidas, autenticação em 2 fatores (2FA por aplicativo), sessões gerenciáveis no perfil e registro de auditoria.
-- **Painel Admin Completo**: gerencie usuários, workspaces, backups automáticos do banco de dados e escolha entre 4 perfis de desempenho conforme a potência do seu servidor.
-- **Fácil de Instalar**: tudo empacotado em um único container Docker (Aplicação + Banco MariaDB).
+- **Funciona bem no PC e no Celular**: interface responsiva com seleção múltipla, drag-and-drop compacto, modais customizados e barra de armazenamento fixa no rodapé.
+- **Segurança Completa**: senhas protegidas (Argon2id), JWT Ed25519 com rotação de refresh token, autenticação em 2 fatores (2FA TOTP), sessões gerenciáveis no perfil e registro de auditoria.
+- **Painel Admin & Manutenção**: gerencie usuários, workspaces, backups automáticos do banco, limpeza automática de arquivos órfãos (GC), verificação de integridade do disco e 4 perfis de desempenho.
+- **Fácil de Instalar & CI/CD**: tudo empacotado em um único container Docker (Nginx + MariaDB + Bun + FFmpeg) com publicação automática no GitHub Packages (`ghcr.io`) na branch `main`.
 
 ---
 
@@ -43,12 +44,14 @@ docker run -d \
   lizzart-explorer:latest
 ```
 
-### Opção 2: Rodar localmente (Desenvolvimento)
+### Opção 2: Rodar localmente (Desenvolvimento ou Release)
 
 ```bash
 make install
 cp .env.example .env
-make dev
+make dev       # Modo desenvolvimento (http://localhost:5173)
+# ou
+bun run release # Build otimizado + servidor de produção (http://localhost:3000)
 ```
 
 Depois de iniciar, abra **`http://localhost:3000`** (Docker) ou **`http://localhost:5173`** (Desenvolvimento).

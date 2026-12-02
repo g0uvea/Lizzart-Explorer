@@ -9,7 +9,7 @@ O **Painel Administrativo (`/admin`)** é a central de controle do sistema. Ele 
 1. **Workspaces**: crie novos espaços de trabalho (definindo nome, cor, descrição e limite de espaço a partir de 10 GB ou ilimitado), ajuste cotas, suspenda/exclua workspaces e conecte usuários com papel de **Gestor**, **Editor** ou **Leitor**.
 2. **Usuários**: crie novas contas (não existe cadastro público aberto), edite nome/cargo, desbloqueie contas travadas por excesso de tentativas de senha, redefina senhas, desative o 2FA de um usuário que perdeu o celular ou exclua contas (os arquivos das workspaces permanecem intactos).
 3. **Desempenho**: escolha o perfil de velocidade ideal para o hardware do seu servidor e acompanhe em tempo real o uso de memória RAM, carga da CPU, cache e conexões ativas.
-4. **Backups DB**: gere backups do banco de dados com um clique, baixe cópias de segurança, ative backups automáticos (diários ou semanais) e restaure o sistema quando precisar.
+4. **Backups DB & Manutenção**: gere backups do banco de dados com um clique, baixe cópias de segurança, ative backups automáticos (diários ou semanais), restaure o sistema e execute a **Verificação de Integridade & Limpeza de Órfãos** do disco.
 5. **Infra & Banco**: configure ou mude a pasta física onde os arquivos são salvos (`STORAGE_ROOT`), teste a conexão com o MariaDB e defina limites padrão de cota e upload.
 6. **Auditoria**: consulte os últimos 100 eventos importantes do sistema (logins, alterações de admin, compartilhamentos e alertas de segurança).
 
@@ -43,6 +43,7 @@ Os backups protegem todas as informações de contas, workspaces, pastas e permi
 - **Verificação de integridade**: cada backup salva seu código **SHA-256** para garantir que o arquivo não foi corrompido.
 - **Backup Automático**: ao ativar o agendamento **Diário** ou **Semanal**, os backups são criados em segundo plano e os mais antigos são removidos conforme o limite de retenção configurado.
 - **Restauração Segura**: antes de restaurar qualquer backup (salvo na lista ou enviado do seu computador), o sistema cria automaticamente um **snapshot de segurança pré-restauração** (`pre-restore-safety-*.sql.gz`) caso você precise voltar atrás.
+- **Manutenção Automática & Integridade do Disco (`src/lib/server/maintenance.ts`)**: uma rotina em segundo plano (executada após o boot e a cada 6 horas, ou sob demanda na aba **Backups**) expira sessões de upload abandonadas (> 7 dias), remove chunks `.part`, `blobs/` e `thumbs/` órfãos, verifica blobs ausentes e monitora o espaço livre em disco.
 
 ---
 

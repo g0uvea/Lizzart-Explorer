@@ -46,17 +46,15 @@ Cada pessoa conectada a uma workspace tem um nível de permissão:
 
 A tela principal funciona como um gerenciador de arquivos tradicional, adaptado tanto para computador quanto para celular:
 
-- **Barra Lateral (Esquerda)**:
+- **Barra Lateral Esquerda (Explorador)**:
   - **Seletor de Workspace**: troca entre os espaços de trabalho que você participa.
-  - **Arquivos**: sua pasta principal (raiz) da workspace atual.
-  - **Recentes**: mostra os arquivos acessados ou modificados por último.
-  - **Favoritos**: acesso rápido aos arquivos e pastas marcados com estrela.
-  - **Compartilhados**: arquivos e pastas que outras pessoas compartilharam diretamente com o seu `@usuário`.
-  - **Lixeira**: itens excluídos (podem ser restaurados ou apagados de vez por um Gestor).
-- **Barra Superior**:
-  - **Busca**: encontre arquivos e pastas pelo nome.
-  - **Modo de Visualização**: alterne entre **Grade** (ícones/miniaturas) e **Lista** (detalhes em linha).
-  - **Ordenação**: ordene por nome, tamanho ou data.
+  - **Arquivos**, **Fotos**, **Vídeos** e **Áudios**: navegue pelas pastas ou filtre rapidamente por tipo de mídia.
+  - **Recentes**, **Favoritos**, **Compartilhados** e **Lixeira**: acessos rápidos, itens marcados com estrela, arquivos compartilhados com seu `@usuário` e lixeira.
+  - **Rodapé da Conta**: seu card de perfil com botão de sair e botão dedicado de **Configurações** ao lado.
+- **Barra Lateral Direita Retrátil (Extras)**:
+  - Pode ser ocultada ou reaberta tanto no computador quanto no celular; reúne os **Apps** habilitados (como **Anotações** `.md` e **Servidores MC**) e a **Administração** (Painel Admin e Plugins).
+- **Barra de Armazenamento Fixa no Rodapé**: mostra em largura total o espaço utilizado e a cota da workspace ativa.
+- **Barra Superior**: busca por nome, alternância entre **Grade** e **Lista** e ordenação por nome, tamanho ou data.
 - **Caminho de Pastas (Breadcrumbs)**: mostra em qual pasta você está e permite voltar clicando em qualquer nível anterior.
 
 ---
@@ -72,8 +70,8 @@ A tela principal funciona como um gerenciador de arquivos tradicional, adaptado 
 
 ### E se a internet cair ou o PC desligar no meio?
 Você não perde o progresso! O Lizzart Explorer envia e baixa arquivos grandes em pequenos blocos:
-- **No Download**: se a conexão cair ou você recarregar a página, o download retoma do ponto onde parou.
-- **No Upload**: se houver queda de energia ou internet, o upload interrompido aparece na **Fila de Transferências** quando você abrir o navegador novamente — basta selecionar o mesmo arquivo para continuar de onde parou, sem precisar enviar tudo do zero.
+- **No Download**: se a conexão cair ou você recarregar a página, o download retoma automaticamente quando a rede voltar (ou do ponto onde parou ao reabrir).
+- **No Upload**: se houver queda momentânea de rede (Wi-Fi/4G), o sistema retoma o envio automaticamente assim que a conexão voltar; se o navegador for fechado ou houver queda de energia, o upload interrompido aparece na **Fila de Transferências** — basta selecionar o mesmo arquivo para continuar exatamente de onde parou.
 
 ---
 
