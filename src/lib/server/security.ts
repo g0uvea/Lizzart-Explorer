@@ -126,7 +126,8 @@ export function applySecurityHeaders(
 	const headers = new Headers(response.headers);
 
 	const isInlinePreview =
-		(pathname.startsWith('/api/files/') && pathname.endsWith('/content')) ||
+		(pathname.startsWith('/api/files/') &&
+			(pathname.endsWith('/content') || pathname.endsWith('/stream'))) ||
 		(pathname.startsWith('/api/share/') && pathname.endsWith('/download'));
 	headers.set('X-Frame-Options', isInlinePreview ? 'SAMEORIGIN' : 'DENY');
 	headers.set('X-Content-Type-Options', 'nosniff');
