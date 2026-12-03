@@ -102,7 +102,7 @@ COPY docker/entrypoint.sh /usr/local/bin/lizzart-entrypoint.sh
 COPY scripts/lizzart /usr/local/bin/lizzart
 RUN chmod +x /usr/local/bin/lizzart-entrypoint.sh /usr/local/bin/lizzart \
     && chown -R lizzart:lizzart /app \
-    && mkdir -p /data/mariadb /data/storage /data/config /run/mysqld /var/log/nginx /var/lib/nginx \
+    && mkdir -p /data/mariadb /data/storage /data/storage/workspaces /data/config /run/mysqld /var/log/nginx /var/lib/nginx \
     && chown -R mysql:mysql /data/mariadb /run/mysqld \
     && chown -R lizzart:lizzart /data/storage /data/config
 
