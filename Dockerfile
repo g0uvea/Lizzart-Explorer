@@ -37,10 +37,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -s /opt/zig/zig /usr/local/bin/zig
 
 COPY modules/lizzart_media /src/lizzart_media
-RUN cd /src/lizzart_media && zig build -Doptimize=ReleaseSafe
+RUN cd /src/lizzart_media && zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 
 COPY modules/lizzart_storage /src/lizzart_storage
-RUN cd /src/lizzart_storage && zig build -Doptimize=ReleaseSafe
+RUN cd /src/lizzart_storage && zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 
 # Stage 4: Unified Runtime (Nginx + MariaDB + Bun + Zig Media & Storage Engines + CLI)
 FROM debian:bookworm-slim AS runtime
