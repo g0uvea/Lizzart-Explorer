@@ -14,18 +14,13 @@
 
 :root {
 	color-scheme: dark;
-	font-size: 16px;
+	font-size: 14.75px;
 	--accent-300: #6ee7b7;
 	--accent-400: #34d399;
 	--accent-500: #10b981;
 	--accent-600: #047857;
 	--accent-700: #065f46;
 	--accent-rgb: 16 185 129;
-}
-
-/* Compact layout mode: proportionally scales UI elements for smaller screens */
-html[data-density='compact'] {
-	font-size: 13.75px;
 }
 
 /* Ultra-optimized & Legacy/Mobile hardware mode: removes GPU-heavy blurs, neon filters, and extra transitions */
