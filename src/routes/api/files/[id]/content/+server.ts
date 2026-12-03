@@ -1,7 +1,6 @@
 import type { RequestHandler } from './$types';
-import { Readable } from 'node:stream';
 import { getEffectivePermission } from '$lib/server/permissions';
-import { createFileReadStream, getFileStat } from '$lib/server/storage';
+import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
 import { logAudit } from '$lib/server/auth';
 
 export const HEAD: RequestHandler = async ({ locals, params }) => {
@@ -88,7 +87,7 @@ export const GET: RequestHandler = async ({ locals, params, url, request, getCli
 			if (start <= end && start < fileSize) {
 				const chunkSize = end - start + 1;
 				const stream = createFileReadStream(node.disk_path, start, end);
-				const webStream = Readable.toWeb(stream) as ReadableStream;
+				const webStream = nodeStreamToWebStream(stream);
 				return new Response(webStream, {
 					status: 206,
 					headers: {
@@ -107,7 +106,7 @@ export const GET: RequestHandler = async ({ locals, params, url, request, getCli
 	}
 
 	const stream = createFileReadStream(node.disk_path);
-	const webStream = Readable.toWeb(stream) as ReadableStream;
+	const webStream = nodeStreamToWebStream(stream);
 	return new Response(webStream, {
 		status: 200,
 		headers: {

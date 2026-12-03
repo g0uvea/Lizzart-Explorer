@@ -33,6 +33,10 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress }
 		.map((r) => (r.disk_path ? String(r.disk_path) : null))
 		.filter((p): p is string => Boolean(p));
 
+	// Clear parent_id first so self-referencing ON DELETE CASCADE never hits row-order conflicts
+	await db.query('UPDATE storage_nodes SET parent_id = NULL WHERE workspace_id = ? AND is_trashed = 1', [
+		workspaceId
+	]);
 	await db.query('DELETE FROM storage_nodes WHERE workspace_id = ? AND is_trashed = 1', [
 		workspaceId
 	]);

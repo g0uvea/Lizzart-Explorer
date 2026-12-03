@@ -1,8 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { Readable } from 'node:stream';
 import { deleteDatabaseBackup, getBackupRowById } from '$lib/server/backup';
-import { createFileReadStream, getFileStat } from '$lib/server/storage';
+import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
 import { logAudit } from '$lib/server/auth';
 
 export const GET: RequestHandler = async ({ locals, params, getClientAddress }) => {
@@ -33,7 +32,7 @@ export const GET: RequestHandler = async ({ locals, params, getClientAddress }) 
 	});
 
 	const stream = createFileReadStream(relPath);
-	const webStream = Readable.toWeb(stream) as ReadableStream;
+	const webStream = nodeStreamToWebStream(stream);
 	const encodedName = encodeURIComponent(String(row.file_name));
 
 	return new Response(webStream, {

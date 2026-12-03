@@ -149,12 +149,12 @@ export function applySecurityHeaders(
 			'Content-Security-Policy',
 			[
 				"default-src 'self'",
-				"script-src 'self' 'unsafe-inline'",
+				"script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
 				"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
 				"font-src 'self' https://fonts.gstatic.com data:",
 				"img-src 'self' data: blob:",
 				"media-src 'self' blob:",
-				"connect-src 'self'",
+				"connect-src 'self' https://cloudflareinsights.com",
 				"frame-src 'self'",
 				"frame-ancestors 'none'",
 				"base-uri 'self'",
@@ -163,7 +163,8 @@ export function applySecurityHeaders(
 		);
 	}
 
-	return new Response(response.body, {
+	const isNullBodyStatus = response.status === 204 || response.status === 205 || response.status === 304;
+	return new Response(isNullBodyStatus ? null : response.body, {
 		status: response.status,
 		statusText: response.statusText,
 		headers

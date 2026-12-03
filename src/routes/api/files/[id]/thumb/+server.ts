@@ -1,9 +1,8 @@
 import type { RequestHandler } from './$types';
 import fs from 'node:fs';
-import { Readable } from 'node:stream';
 import { getEffectivePermission } from '$lib/server/permissions';
 import { getOrCreateSquareThumbnail } from '$lib/server/thumbnails';
-import { createFileReadStream, getFileStat } from '$lib/server/storage';
+import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
 import { getFileCategory } from '$lib/utils';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
@@ -25,7 +24,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 	if ((node.mime_type || '').toLowerCase() === 'image/svg+xml' || node.name.toLowerCase().endsWith('.svg')) {
 		const stat = await getFileStat(node.disk_path);
 		const stream = createFileReadStream(node.disk_path);
-		return new Response(Readable.toWeb(stream) as ReadableStream, {
+		return new Response(nodeStreamToWebStream(stream), {
 			status: 200,
 			headers: {
 				'Content-Type': 'image/svg+xml',
@@ -45,7 +44,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 	if (thumbAbsPath) {
 		const stat = await fs.promises.stat(thumbAbsPath);
 		const stream = fs.createReadStream(thumbAbsPath);
-		return new Response(Readable.toWeb(stream) as ReadableStream, {
+		return new Response(nodeStreamToWebStream(stream), {
 			status: 200,
 			headers: {
 				'Content-Type': 'image/jpeg',
@@ -59,7 +58,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 	if (category === 'image') {
 		const stat = await getFileStat(node.disk_path);
 		const stream = createFileReadStream(node.disk_path);
-		return new Response(Readable.toWeb(stream) as ReadableStream, {
+		return new Response(nodeStreamToWebStream(stream), {
 			status: 200,
 			headers: {
 				'Content-Type': node.mime_type || 'image/jpeg',

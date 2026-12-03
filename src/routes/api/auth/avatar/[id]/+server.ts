@@ -1,8 +1,12 @@
 import type { RequestHandler } from './$types';
 import type { RowDataPacket } from 'mysql2/promise';
-import { Readable } from 'node:stream';
 import { getPool } from '$lib/server/db';
-import { createFileReadStream, detectMimeType, getFileStat } from '$lib/server/storage';
+import {
+	createFileReadStream,
+	detectMimeType,
+	getFileStat,
+	nodeStreamToWebStream
+} from '$lib/server/storage';
 import { optimizeAvatarImage } from '$lib/server/thumbnails';
 import { invalidateUserAuthCache } from '$lib/server/auth';
 
@@ -31,7 +35,7 @@ export const GET: RequestHandler = async ({ params }) => {
 		}
 
 		const stream = createFileReadStream(avatarPath);
-		const webStream = Readable.toWeb(stream) as ReadableStream;
+		const webStream = nodeStreamToWebStream(stream);
 		return new Response(webStream, {
 			headers: {
 				'Content-Type': detectMimeType(avatarPath),
