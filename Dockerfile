@@ -31,8 +31,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xz-utils \
     && rm -rf /var/lib/apt/lists/* \
     && ZIG_ARCH="$( [ "${TARGETARCH}" = "arm64" ] && echo aarch64 || echo x86_64 )" \
+    && mkdir -p /opt/zig \
     && curl -fsSL "https://ziglang.org/download/0.17.1/zig-${ZIG_ARCH}-linux-0.17.1.tar.xz" \
-       | tar -xJ -C /usr/local --strip-components=1
+       | tar -xJ -C /opt/zig --strip-components=1 \
+    && ln -s /opt/zig/zig /usr/local/bin/zig
 
 COPY modules/lizzart_media /src/lizzart_media
 RUN cd /src/lizzart_media && zig build -Doptimize=ReleaseSafe
