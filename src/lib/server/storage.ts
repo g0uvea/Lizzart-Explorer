@@ -105,7 +105,7 @@ export async function migrateStorageDirectory(
 ): Promise<number> {
 	if (path.resolve(oldResolved) === path.resolve(newResolved)) return 0;
 	let total = 0;
-	for (const sub of ['blobs', 'avatars', 'backups', 'thumbs']) {
+	for (const sub of ['workspaces', 'blobs', 'avatars', 'backups', 'thumbs']) {
 		const src = path.join(oldResolved, sub);
 		const dst = path.join(newResolved, sub);
 		total += await copyDirRecursive(src, dst);
@@ -115,6 +115,7 @@ export async function migrateStorageDirectory(
 
 export async function ensureStorageDir(): Promise<void> {
 	await Promise.all([
+		fsp.mkdir(path.join(storageRootResolved, 'workspaces'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'blobs'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'chunks'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'avatars'), { recursive: true }),
@@ -122,6 +123,91 @@ export async function ensureStorageDir(): Promise<void> {
 		fsp.mkdir(path.join(storageRootResolved, 'thumbs'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'transcodes'), { recursive: true })
 	]);
+}
+
+const SAFE_WORKSPACE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export function isValidWorkspaceId(workspaceId: string | undefined | null): workspaceId is string {
+	return typeof workspaceId === 'string' && SAFE_WORKSPACE_ID_RE.test(workspaceId);
+}
+
+/**
+ * Produces a strictly ASCII, path-safe suffix (preserving extension) so files stored inside
+ * `workspaces/<workspace_id>/` are human-readable on disk while preventing collisions and
+ * keeping JSON/filesystem paths 100% safe across Linux, Windows, and Zig.
+ */
+export function sanitizeDiskFileSuffix(fileName?: string | null): string {
+	if (!fileName || typeof fileName !== 'string') return '';
+	const ascii = fileName
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.trim();
+	const parsed = path.posix.parse(ascii.replace(/\\/g, '/'));
+	const cleanBase = parsed.name
+		.replace(/[^a-zA-Z0-9._-]+/g, '_')
+		.replace(/_{2,}/g, '_')
+		.replace(/^[._-]+|[._-]+$/g, '')
+		.slice(0, 64);
+	const cleanExt = parsed.ext
+		.replace(/[^a-zA-Z0-9.]+/g, '')
+		.replace(/\.{2,}/g, '.')
+		.slice(0, 16);
+	const combined = `${cleanBase}${cleanExt}`.replace(/^\.+/, '');
+	if (!combined || combined === '.' || combined === '..') return '';
+	return combined;
+}
+
+export function getWorkspaceStorageRelDir(workspaceId: string): string {
+	if (!isValidWorkspaceId(workspaceId)) {
+		throw new Error('ID de workspace inválido para diretório em disco.');
+	}
+	return path.posix.join('workspaces', workspaceId);
+}
+
+export function getWorkspaceStorageAbsDir(workspaceId: string): string {
+	return resolveDiskPath(getWorkspaceStorageRelDir(workspaceId));
+}
+
+export async function workspaceDirExists(workspaceId: string): Promise<boolean> {
+	if (!isValidWorkspaceId(workspaceId)) return false;
+	try {
+		const st = await fsp.stat(getWorkspaceStorageAbsDir(workspaceId));
+		return st.isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+export async function ensureWorkspaceDir(workspaceId: string): Promise<{
+	relDir: string;
+	absDir: string;
+}> {
+	const relDir = getWorkspaceStorageRelDir(workspaceId);
+	const absDir = resolveDiskPath(relDir);
+
+	await callZigStorageJson<{ ok: boolean }>('/workspaces/ensure', { workspaceId });
+	await ensureStorageDir();
+	await fsp.mkdir(absDir, { recursive: true });
+
+	return { relDir, absDir };
+}
+
+export async function removeWorkspaceDir(workspaceId: string): Promise<void> {
+	if (!isValidWorkspaceId(workspaceId)) return;
+	const relPrefix = `${getWorkspaceStorageRelDir(workspaceId)}/`;
+	const db = getPool();
+	const [rows] = await db.query<RowDataPacket[]>(
+		'SELECT COUNT(*) AS refs FROM storage_nodes WHERE disk_path LIKE ?',
+		[`${relPrefix}%`]
+	);
+	if (Number(rows[0]?.refs ?? 0) > 0) return;
+
+	try {
+		const absDir = getWorkspaceStorageAbsDir(workspaceId);
+		await fsp.rm(absDir, { recursive: true, force: true });
+	} catch {
+		// Directory already removed or missing
+	}
 }
 
 export function sanitizeFileName(name: string): string {
@@ -270,17 +356,50 @@ export async function writeChunkStreamAtOffset(params: {
 	});
 }
 
-export async function finalizeChunkTempFile(tempRelPath: string): Promise<{
+function buildBlobRelativeLocation(options?: {
+	workspaceId?: string;
+	fileName?: string;
+}): { relDir: string; relPath: string } {
+	const id = crypto.randomUUID();
+	if (isValidWorkspaceId(options?.workspaceId)) {
+		const relDir = getWorkspaceStorageRelDir(options.workspaceId);
+		const suffix = sanitizeDiskFileSuffix(options?.fileName);
+		const diskFileName = suffix ? `${id}_${suffix}` : id;
+		return {
+			relDir,
+			relPath: path.posix.join(relDir, diskFileName)
+		};
+	}
+
+	const prefix = id.slice(0, 2);
+	const relDir = path.posix.join('blobs', prefix);
+	return {
+		relDir,
+		relPath: path.posix.join(relDir, id)
+	};
+}
+
+export async function finalizeChunkTempFile(
+	tempRelPath: string,
+	options?: { workspaceId?: string; fileName?: string }
+): Promise<{
 	diskPath: string;
 	sizeBytes: number;
 	sha256: string;
 }> {
+	const workspaceId = isValidWorkspaceId(options?.workspaceId) ? options.workspaceId : undefined;
+	const safeFileName = sanitizeDiskFileSuffix(options?.fileName);
+
+	const zigPayload: Record<string, unknown> = { path: tempRelPath };
+	if (workspaceId) zigPayload.workspaceId = workspaceId;
+	if (safeFileName) zigPayload.fileName = safeFileName;
+
 	const zigRes = await callZigStorageJson<{
 		ok: boolean;
 		diskPath?: string;
 		sizeBytes?: number;
 		sha256?: string;
-	}>('/chunks/finalize', { path: tempRelPath }, 180_000);
+	}>('/chunks/finalize', zigPayload, 180_000);
 	if (zigRes?.ok && zigRes.diskPath && typeof zigRes.sizeBytes === 'number' && zigRes.sha256) {
 		return {
 			diskPath: zigRes.diskPath,
@@ -303,13 +422,10 @@ export async function finalizeChunkTempFile(tempRelPath: string): Promise<{
 			rs.on('error', reject);
 		});
 
-		const id = crypto.randomUUID();
-		const prefix = id.slice(0, 2);
-		const relDir = path.join('blobs', prefix);
-		const absDir = path.join(storageRootResolved, relDir);
+		const { relDir, relPath } = buildBlobRelativeLocation({ workspaceId, fileName: safeFileName });
+		const absDir = resolveDiskPath(relDir);
 		await fsp.mkdir(absDir, { recursive: true });
 
-		const relPath = path.join(relDir, id).replace(/\\/g, '/');
 		const absFinal = resolveDiskPath(relPath);
 		await fsp.rename(absTemp, absFinal);
 
@@ -332,23 +448,29 @@ export async function removeTempFile(tempRelPath: string | null): Promise<void> 
 	}
 }
 
-export async function saveBufferAsBlob(buffer: Buffer): Promise<{
+export async function saveBufferAsBlob(
+	buffer: Buffer,
+	options?: { workspaceId?: string; fileName?: string }
+): Promise<{
 	diskPath: string;
 	sizeBytes: number;
 	sha256: string;
 }> {
-	const zigRes = await zigWriteBlobBuffer(buffer);
+	const workspaceId = isValidWorkspaceId(options?.workspaceId) ? options.workspaceId : undefined;
+	const safeFileName = sanitizeDiskFileSuffix(options?.fileName);
+
+	const zigRes = await zigWriteBlobBuffer(buffer, {
+		workspaceId,
+		fileName: safeFileName || undefined
+	});
 	if (zigRes) return zigRes;
 
 	return withIoSlot(async () => {
 		await ensureStorageDir();
-		const id = crypto.randomUUID();
-		const prefix = id.slice(0, 2);
-		const relDir = path.join('blobs', prefix);
-		const absDir = path.join(storageRootResolved, relDir);
+		const { relDir, relPath } = buildBlobRelativeLocation({ workspaceId, fileName: safeFileName });
+		const absDir = resolveDiskPath(relDir);
 		await fsp.mkdir(absDir, { recursive: true });
 
-		const relPath = path.join(relDir, id).replace(/\\/g, '/');
 		const absPath = resolveDiskPath(relPath);
 		await fsp.writeFile(absPath, buffer);
 		const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
@@ -357,6 +479,35 @@ export async function saveBufferAsBlob(buffer: Buffer): Promise<{
 			diskPath: relPath,
 			sizeBytes: buffer.byteLength,
 			sha256
+		};
+	});
+}
+
+export async function copyBlobToWorkspace(
+	sourceDiskPath: string,
+	targetWorkspaceId: string,
+	fileName?: string
+): Promise<{
+	diskPath: string;
+	sizeBytes: number;
+}> {
+	return withIoSlot(async () => {
+		await ensureWorkspaceDir(targetWorkspaceId);
+		const srcAbs = resolveDiskPath(sourceDiskPath);
+		const stat = await fsp.stat(srcAbs);
+		const { relPath } = buildBlobRelativeLocation({
+			workspaceId: targetWorkspaceId,
+			fileName
+		});
+		const dstAbs = resolveDiskPath(relPath);
+		try {
+			await fsp.copyFile(srcAbs, dstAbs, fs.constants.COPYFILE_FICLONE);
+		} catch {
+			await fsp.copyFile(srcAbs, dstAbs);
+		}
+		return {
+			diskPath: relPath,
+			sizeBytes: stat.size
 		};
 	});
 }

@@ -73,6 +73,46 @@ pub fn bytesToLowerHex(bytes: []const u8, out: []u8) []const u8 {
     return out[0 .. bytes.len * 2];
 }
 
+/// Validates a workspace ID for safe directory creation (`[a-zA-Z0-9_-]{1,64}`).
+pub fn isValidWorkspaceId(ws_id: []const u8) bool {
+    if (ws_id.len == 0 or ws_id.len > 64) return false;
+    for (ws_id) |ch| {
+        const ok = (ch >= 'a' and ch <= 'z') or
+            (ch >= 'A' and ch <= 'Z') or
+            (ch >= '0' and ch <= '9') or
+            ch == '-' or ch == '_';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/// Sanitizes an optional file name suffix to strictly safe ASCII `[a-zA-Z0-9._-]` (up to 80 chars),
+/// rejecting leading dots or `..` sequences. Returns slice into `out`.
+pub fn sanitizeDiskSuffix(raw: []const u8, out: *[80]u8) []const u8 {
+    var len: usize = 0;
+    var prev_dot = false;
+    for (raw) |ch| {
+        if (len >= out.len) break;
+        const allowed = (ch >= 'a' and ch <= 'z') or
+            (ch >= 'A' and ch <= 'Z') or
+            (ch >= '0' and ch <= '9') or
+            ch == '-' or ch == '_' or ch == '.';
+        const c: u8 = if (allowed) ch else '_';
+        if (c == '.') {
+            if (len == 0 or prev_dot) continue;
+            prev_dot = true;
+        } else {
+            prev_dot = false;
+        }
+        out[len] = c;
+        len += 1;
+    }
+    while (len > 0 and (out[len - 1] == '.' or out[len - 1] == '_')) {
+        len -= 1;
+    }
+    return out[0..len];
+}
+
 test "resolveSafe blocks traversal" {
     const alloc = std.testing.allocator;
     try std.testing.expectError(error.InvalidPath, resolveSafe(alloc, "/data/storage", "../secret"));
@@ -82,4 +122,12 @@ test "resolveSafe blocks traversal" {
     const ok = try resolveSafe(alloc, "/data/storage", "blobs/ab/file1");
     defer alloc.free(ok);
     try std.testing.expect(std.mem.endsWith(u8, ok, "file1"));
+
+    try std.testing.expect(isValidWorkspaceId("11111111-2222-4333-8444-555555555555"));
+    try std.testing.expect(!isValidWorkspaceId("../escape"));
+    try std.testing.expect(!isValidWorkspaceId("a/b"));
+
+    var suffix_buf: [80]u8 = undefined;
+    try std.testing.expectEqualStrings("contrato.pdf", sanitizeDiskSuffix("contrato.pdf", &suffix_buf));
+    try std.testing.expectEqualStrings("a_b.txt", sanitizeDiskSuffix("..a/b.txt", &suffix_buf));
 }

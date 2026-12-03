@@ -11,6 +11,12 @@ const http = std.http;
 const UploadIdPayload = struct { uploadId: []const u8 };
 const TruncatePayload = struct { path: []const u8, size: u64 };
 const PathPayload = struct { path: []const u8 };
+const FinalizePayload = struct {
+    path: []const u8,
+    workspaceId: ?[]const u8 = null,
+    fileName: ?[]const u8 = null,
+};
+const WorkspaceIdPayload = struct { workspaceId: []const u8 };
 const CompressPayload = struct { source: []const u8, output: []const u8, level: u8 = 6 };
 const DecompressPayload = struct { source: []const u8, output: []const u8 };
 
@@ -42,7 +48,7 @@ pub fn dispatch(ctx: *config.StorageContext, req: *http.Server.Request) void {
     }
 
     if (method == .POST and std.mem.eql(u8, path, "/blobs/write")) {
-        stream_handlers.handleBlobWrite(ctx, req);
+        stream_handlers.handleBlobWrite(ctx, req, query);
         return;
     }
 
@@ -100,13 +106,39 @@ pub fn dispatch(ctx: *config.StorageContext, req: *http.Server.Request) void {
         return;
     }
 
-    if (std.mem.eql(u8, path, "/chunks/finalize")) {
-        const parsed = std.json.parseFromSlice(PathPayload, ctx.gpa, raw, .{ .ignore_unknown_fields = true }) catch {
+    if (std.mem.eql(u8, path, "/workspaces/ensure")) {
+        const parsed = std.json.parseFromSlice(WorkspaceIdPayload, ctx.gpa, raw, .{ .ignore_unknown_fields = true }) catch {
             helpers.sendJson(req, .bad_request, "{\"ok\":false,\"error\":\"invalid_json\"}");
             return;
         };
         defer parsed.deinit();
-        const meta = blobs.finalizePartToBlob(ctx, parsed.value.path) catch {
+        const rel = blobs.ensureWorkspaceDir(ctx, parsed.value.workspaceId) catch |err| {
+            const status: http.Status = if (err == error.InvalidPath) .bad_request else .internal_server_error;
+            helpers.sendJson(req, status, "{\"ok\":false,\"error\":\"workspace_dir_failed\"}");
+            return;
+        };
+        defer ctx.gpa.free(rel);
+        const resp = std.fmt.allocPrint(ctx.gpa, "{{\"ok\":true,\"relPath\":\"{s}\"}}", .{rel}) catch {
+            helpers.sendJson(req, .ok, "{\"ok\":true}");
+            return;
+        };
+        defer ctx.gpa.free(resp);
+        helpers.sendJson(req, .ok, resp);
+        return;
+    }
+
+    if (std.mem.eql(u8, path, "/chunks/finalize")) {
+        const parsed = std.json.parseFromSlice(FinalizePayload, ctx.gpa, raw, .{ .ignore_unknown_fields = true }) catch {
+            helpers.sendJson(req, .bad_request, "{\"ok\":false,\"error\":\"invalid_json\"}");
+            return;
+        };
+        defer parsed.deinit();
+        const meta = blobs.finalizePartToBlob(
+            ctx,
+            parsed.value.path,
+            parsed.value.workspaceId,
+            parsed.value.fileName,
+        ) catch {
             helpers.sendJson(req, .internal_server_error, "{\"ok\":false,\"error\":\"finalize_failed\"}");
             return;
         };

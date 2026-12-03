@@ -38,6 +38,7 @@ pub const StorageContext = struct {
 
     pub fn ensureSubdirs(self: *StorageContext) !void {
         const subdirs = [_][]const u8{
+            "workspaces",
             "blobs",
             "chunks",
             "avatars",
