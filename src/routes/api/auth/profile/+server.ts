@@ -90,6 +90,31 @@ export const PATCH: RequestHandler = async ({ locals, request, getClientAddress 
 			? normalizeCountryCode(body.country)
 			: locals.user.country;
 
+	let lastWorkspaceId = locals.user.last_workspace_id;
+	if (body.last_workspace_id !== undefined) {
+		if (body.last_workspace_id === null || body.last_workspace_id === '') {
+			lastWorkspaceId = null;
+		} else if (typeof body.last_workspace_id === 'string') {
+			const candidate = body.last_workspace_id.trim();
+			const [wsRows] = await db.query<RowDataPacket[]>(
+				`SELECT wm.workspace_id
+				 FROM workspace_members wm
+				 INNER JOIN workspaces w ON w.id = wm.workspace_id
+				 WHERE wm.user_id = ? AND wm.workspace_id = ? AND w.is_active = 1
+				 LIMIT 1`,
+				[locals.user.id, candidate]
+			);
+			if (wsRows.length > 0) {
+				lastWorkspaceId = candidate;
+			}
+		}
+	}
+
+	const rightSidebarOpen =
+		typeof body.right_sidebar_open === 'boolean'
+			? body.right_sidebar_open
+			: locals.user.right_sidebar_open;
+
 	if (firstName.length < 2 || lastName.length < 2) {
 		return json({ error: 'Nome e Sobrenome devem ter pelo menos 2 caracteres.' }, { status: 400 });
 	}
@@ -98,7 +123,7 @@ export const PATCH: RequestHandler = async ({ locals, request, getClientAddress 
 		`UPDATE users
 		 SET first_name = ?, last_name = ?, avatar_color = ?, accent_color = ?,
 		     layout_density = ?, default_view_mode = ?, default_sort_by = ?, default_sort_dir = ?,
-		     language = ?, country = ?
+		     language = ?, country = ?, last_workspace_id = ?, right_sidebar_open = ?
 		 WHERE id = ?`,
 		[
 			firstName,
@@ -111,6 +136,8 @@ export const PATCH: RequestHandler = async ({ locals, request, getClientAddress 
 			defaultSortDir,
 			language,
 			country,
+			lastWorkspaceId,
+			rightSidebarOpen === null ? null : rightSidebarOpen ? 1 : 0,
 			locals.user.id
 		]
 	);
@@ -120,7 +147,8 @@ export const PATCH: RequestHandler = async ({ locals, request, getClientAddress 
 	const [updated] = await db.query<RowDataPacket[]>(
 		`SELECT id, username, first_name, last_name, role, is_active,
 		        avatar_color, avatar_path, accent_color, layout_density,
-		        default_view_mode, default_sort_by, default_sort_dir, language, country, totp_enabled, created_at
+		        default_view_mode, default_sort_by, default_sort_dir, language, country,
+		        last_workspace_id, right_sidebar_open, totp_enabled, created_at
 		 FROM users WHERE id = ?`,
 		[locals.user.id]
 	);

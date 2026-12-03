@@ -210,6 +210,8 @@ async function initializeDatabase(): Promise<void> {
 			default_sort_dir ENUM('asc', 'desc') NOT NULL DEFAULT 'asc',
 			language VARCHAR(8) NOT NULL DEFAULT 'en',
 			country VARCHAR(8) NOT NULL DEFAULT 'US',
+			last_workspace_id CHAR(36) NULL,
+			right_sidebar_open TINYINT(1) NULL,
 			totp_secret VARCHAR(512) NULL,
 			totp_enabled TINYINT(1) NOT NULL DEFAULT 0,
 			totp_last_step BIGINT NULL,
@@ -232,6 +234,10 @@ async function initializeDatabase(): Promise<void> {
 	if (!(await columnExists(db, 'users', 'language'))) {
 		await safeAlter(db, "ALTER TABLE users ADD COLUMN language VARCHAR(8) NOT NULL DEFAULT 'en' AFTER default_sort_dir");
 		await safeAlter(db, "ALTER TABLE users ADD COLUMN country VARCHAR(8) NOT NULL DEFAULT 'US' AFTER language");
+	}
+	if (!(await columnExists(db, 'users', 'last_workspace_id'))) {
+		await safeAlter(db, 'ALTER TABLE users ADD COLUMN last_workspace_id CHAR(36) NULL AFTER country');
+		await safeAlter(db, 'ALTER TABLE users ADD COLUMN right_sidebar_open TINYINT(1) NULL AFTER last_workspace_id');
 	}
 
 	// 2. Sessions (EdDSA JWT + HMAC-SHA512 refresh token rotation & reuse detection)

@@ -77,6 +77,8 @@ export interface SafeUser {
 	totp_enabled: boolean;
 	language: AppLanguage;
 	country: string;
+	last_workspace_id: string | null;
+	right_sidebar_open: boolean | null;
 	created_at: string;
 	workspaces?: WorkspaceSummary[];
 }

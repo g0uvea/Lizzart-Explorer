@@ -59,7 +59,20 @@
 		});
 	});
 
+	let rightSidebarUserToggled = false;
+	let lastSyncedUserId: string | null = null;
+
+	function persistProfilePref(patch: Record<string, unknown>) {
+		if (typeof fetch === 'undefined') return;
+		fetch('/api/auth/profile', {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(patch)
+		}).catch(() => {});
+	}
+
 	function toggleRightSidebar(next?: boolean) {
+		rightSidebarUserToggled = true;
 		rightOpen = next !== undefined ? next : !rightOpen;
 		try {
 			if (typeof localStorage !== 'undefined') {
@@ -68,6 +81,7 @@
 		} catch {
 			// ignore storage errors
 		}
+		persistProfilePref({ right_sidebar_open: rightOpen });
 	}
 
 	// Hydrate theme, i18n, and active workspace synchronously for SSR and first paint
@@ -77,10 +91,21 @@
 		const urlWs = $page.url.searchParams.get('ws');
 		untrack(() => {
 			if (u) {
+				if (lastSyncedUserId !== u.id) {
+					lastSyncedUserId = u.id;
+					rightSidebarUserToggled = false;
+				}
 				themeStore.init(u.accent_color, u.layout_density);
 				i18n.init(u.language, u.country);
+				if (
+					!rightSidebarUserToggled &&
+					u.right_sidebar_open !== null &&
+					u.right_sidebar_open !== undefined
+				) {
+					rightOpen = u.right_sidebar_open;
+				}
 			}
-			workspaceStore.sync(wsList, urlWs);
+			workspaceStore.sync(wsList, urlWs, u?.last_workspace_id ?? null, u?.id ?? null);
 		});
 	}
 
@@ -132,6 +157,7 @@
 
 	function selectWorkspace(wsId: string) {
 		workspaceStore.setActive(wsId);
+		persistProfilePref({ last_workspace_id: wsId });
 		wsDropdownOpen = false;
 		mobileOpen = false;
 		if (currentPath === '/') {
@@ -216,6 +242,8 @@
 
 	async function logout() {
 		await fetch('/api/auth/logout', { method: 'POST' });
+		workspaceStore.setActive(null);
+		lastSyncedUserId = null;
 		toast.info('Você saiu da sua conta.');
 		await invalidateAll();
 		await goto('/login');
