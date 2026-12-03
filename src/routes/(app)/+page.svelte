@@ -17,6 +17,8 @@
 		LayoutGrid,
 		List,
 		ChevronRight,
+		ChevronDown,
+		FileUp,
 		Star,
 		Download,
 		Share2,
@@ -93,6 +95,7 @@
 	let folderInputEl = $state<HTMLInputElement | null>(null);
 	let contentAreaEl = $state<HTMLDivElement | null>(null);
 	let externalDragOver = $state(false);
+	let uploadMenuOpen = $state(false);
 
 	// Internal Drag & Drop targets
 	let dropHoverFolderId = $state<string | null>(null);
@@ -462,7 +465,7 @@
 	}
 
 	// Marquee strictly confined to contentAreaEl (desktop mouse only)
-	let marqueeBounds: DOMRect | null = null;
+	let marqueeBounds = $state<DOMRect | null>(null);
 	let marqueeNodeRects: Array<{ id: string; left: number; right: number; top: number; bottom: number }> = [];
 	let marqueeRaf: number | null = null;
 	let pendingMarqueeEvent: MouseEvent | null = null;
@@ -1048,8 +1051,14 @@
 </script>
 
 <svelte:window
-	onkeydown={handleWindowKeyDown}
-	onclick={() => (contextMenu = null)}
+	onkeydown={(e) => {
+		if (e.key === 'Escape') uploadMenuOpen = false;
+		handleWindowKeyDown(e);
+	}}
+	onclick={() => {
+		contextMenu = null;
+		uploadMenuOpen = false;
+	}}
 />
 
 <svelte:head>
@@ -1057,7 +1066,7 @@
 </svelte:head>
 
 <div
-	class="relative flex min-h-full min-w-0 flex-1 flex-col p-3 sm:p-6 lg:p-8"
+	class="relative flex h-full min-h-0 min-w-0 flex-1 flex-col p-2.5 sm:p-3.5 lg:p-4"
 	ondragover={onExternalDragOver}
 	ondragleave={(e) => {
 		if (e.currentTarget === e.target) externalDragOver = false;
@@ -1157,7 +1166,7 @@
 		</div>
 	{:else}
 		<!-- Top Header & Actions -->
-		<div class="mb-3.5 flex flex-col gap-2.5 sm:mb-5 md:flex-row md:items-center md:justify-between">
+		<div class="mb-2.5 flex shrink-0 flex-col gap-2 sm:mb-3 md:flex-row md:items-center md:justify-between">
 			<div class="relative w-full md:max-w-md">
 				<Search class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-500" />
 				<input
@@ -1181,34 +1190,57 @@
 
 			<div class="flex flex-wrap items-center gap-2">
 				{#if canWriteHere}
-					<button
-						type="button"
-						onclick={() => fileInputEl?.click()}
-						class="inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-accent-600 px-3 py-2.5 text-xs font-semibold text-white shadow-lg shadow-accent-600/25 transition hover:bg-accent-700 sm:flex-none sm:px-4 sm:text-sm"
-					>
-						<Upload class="h-4 w-4 shrink-0" />
-						<span class="truncate">Upload</span>
-					</button>
-					<button
-						type="button"
-						onclick={() => folderInputEl?.click()}
-						class="inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-[#233047] bg-[#131c2e] px-3 py-2.5 text-xs font-medium text-slate-200 transition hover:border-accent-500/40 hover:bg-[#19253c] sm:flex-none sm:px-3.5 sm:text-sm"
-						title="Enviar uma pasta inteira com subpastas e arquivos"
-					>
-						<FolderOpen class="h-4 w-4 shrink-0 text-accent-400" />
-						<span class="truncate">Upload Pasta</span>
-					</button>
-					<button
-						type="button"
-						onclick={() => {
-							newFolderName = '';
-							showNewFolderModal = true;
-						}}
-						class="inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-[#233047] bg-[#131c2e] px-3 py-2.5 text-xs font-medium text-slate-200 transition hover:border-accent-500/40 hover:bg-[#19253c] sm:flex-none sm:px-3.5 sm:text-sm"
-					>
-						<FolderPlus class="h-4 w-4 shrink-0 text-accent-400" />
-						<span class="truncate">Nova Pasta</span>
-					</button>
+					<div class="relative flex-1 sm:flex-none">
+						<button
+							type="button"
+							onclick={(e) => {
+								e.stopPropagation();
+								uploadMenuOpen = !uploadMenuOpen;
+							}}
+							aria-expanded={uploadMenuOpen}
+							aria-haspopup="menu"
+							class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-accent-600/25 transition hover:bg-accent-700 sm:w-auto sm:px-4 sm:text-sm"
+						>
+							<Upload class="h-4 w-4 shrink-0" />
+							<span>Upload</span>
+							<ChevronDown class="h-3.5 w-3.5 shrink-0 opacity-80 transition-transform {uploadMenuOpen ? 'rotate-180' : ''}" />
+						</button>
+
+						{#if uploadMenuOpen}
+							<div
+								role="menu"
+								onclick={(e) => e.stopPropagation()}
+								onkeydown={(e) => e.stopPropagation()}
+								tabindex="-1"
+								class="absolute right-0 top-full z-50 mt-1.5 w-48 rounded-xl border border-[#2a3b58] bg-[#111929] p-1.5 shadow-2xl"
+							>
+								<button
+									type="button"
+									role="menuitem"
+									onclick={() => {
+										uploadMenuOpen = false;
+										fileInputEl?.click();
+									}}
+									class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-200 transition hover:bg-[#19253c] hover:text-white sm:text-sm"
+								>
+									<FileUp class="h-4 w-4 shrink-0 text-accent-400" />
+									<span>Enviar Arquivo</span>
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									onclick={() => {
+										uploadMenuOpen = false;
+										folderInputEl?.click();
+									}}
+									class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-200 transition hover:bg-[#19253c] hover:text-white sm:text-sm"
+								>
+									<FolderOpen class="h-4 w-4 shrink-0 text-accent-400" />
+									<span>Enviar Pasta</span>
+								</button>
+							</div>
+						{/if}
+					</div>
 				{/if}
 
 				{#if view === 'trash' && nodes.length > 0 && currentPermission === 'owner'}
@@ -1250,7 +1282,7 @@
 		</div>
 
 		<!-- Breadcrumbs & Sort Bar -->
-		<div class="mb-3.5 flex flex-col gap-2 border-b border-[#1a253a] pb-3 sm:mb-4 sm:flex-row sm:items-center sm:justify-between">
+		<div class="mb-2.5 flex shrink-0 flex-col gap-2 border-b border-[#1a253a] pb-2.5 sm:mb-3 sm:flex-row sm:items-center sm:justify-between">
 			<div class="no-scrollbar flex min-h-8 items-center gap-1 overflow-x-auto text-xs whitespace-nowrap sm:text-sm">
 				{#each breadcrumbs as crumb, idx (crumb.id ?? 'root-' + idx)}
 					{#if idx > 0}
@@ -1315,17 +1347,17 @@
 			oncontextmenu={(e) => openContextMenu(e, null)}
 			role="region"
 			aria-label="Área de conteúdo dos arquivos"
-			class="relative flex min-h-[280px] min-w-0 flex-1 flex-col rounded-2xl"
+			class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-1 rounded-2xl"
 		>
-			{#if marquee}
+			{#if marquee && marqueeBounds}
 				{@const rectL = Math.min(marquee.startX, marquee.curX)}
 				{@const rectT = Math.min(marquee.startY, marquee.curY)}
 				{@const rectW = Math.abs(marquee.curX - marquee.startX)}
 				{@const rectH = Math.abs(marquee.curY - marquee.startY)}
 				{#if rectW > 3 || rectH > 3}
 					<div
-						class="pointer-events-none absolute z-30 rounded border border-accent-400 bg-accent-500/20"
-						style="left: {rectL}px; top: {rectT}px; width: {rectW}px; height: {rectH}px;"
+						class="pointer-events-none fixed z-30 rounded border border-accent-400 bg-accent-500/20"
+						style="left: {marqueeBounds.left + rectL}px; top: {marqueeBounds.top + rectT}px; width: {rectW}px; height: {rectH}px;"
 					></div>
 				{/if}
 			{/if}
