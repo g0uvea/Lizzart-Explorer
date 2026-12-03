@@ -44,10 +44,11 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 	if (thumbAbsPath) {
 		const stat = await fs.promises.stat(thumbAbsPath);
 		const stream = fs.createReadStream(thumbAbsPath);
+		const isWebp = thumbAbsPath.toLowerCase().endsWith('.webp');
 		return new Response(nodeStreamToWebStream(stream), {
 			status: 200,
 			headers: {
-				'Content-Type': 'image/jpeg',
+				'Content-Type': isWebp ? 'image/webp' : 'image/jpeg',
 				'Content-Length': String(stat.size),
 				'Cache-Control': 'private, max-age=86400'
 			}

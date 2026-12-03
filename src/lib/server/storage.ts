@@ -5,6 +5,11 @@ import crypto from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '$lib/server/db';
 import { getPerformanceConfig, withIoSlot } from '$lib/server/performance';
+import {
+	callZigStorageJson,
+	zigWriteBlobBuffer,
+	zigWriteChunkStream
+} from '$lib/server/storageClient';
 
 export const MIN_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB
 export const MAX_UPLOAD_CHUNK_BYTES = 20 * 1024 * 1024; // 20 MB
@@ -114,7 +119,8 @@ export async function ensureStorageDir(): Promise<void> {
 		fsp.mkdir(path.join(storageRootResolved, 'chunks'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'avatars'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'backups'), { recursive: true }),
-		fsp.mkdir(path.join(storageRootResolved, 'thumbs'), { recursive: true })
+		fsp.mkdir(path.join(storageRootResolved, 'thumbs'), { recursive: true }),
+		fsp.mkdir(path.join(storageRootResolved, 'transcodes'), { recursive: true })
 	]);
 }
 
@@ -132,6 +138,13 @@ export function resolveDiskPath(relativePath: string): string {
 }
 
 export async function createChunkTempFile(uploadId: string): Promise<string> {
+	const zigRes = await callZigStorageJson<{ ok: boolean; tempPath?: string }>('/chunks/create', {
+		uploadId
+	});
+	if (zigRes?.ok && zigRes.tempPath) {
+		return zigRes.tempPath;
+	}
+
 	await ensureStorageDir();
 	const relPath = path.join('chunks', `${uploadId}.part`).replace(/\\/g, '/');
 	const absPath = resolveDiskPath(relPath);
@@ -145,6 +158,12 @@ export async function createChunkTempFile(uploadId: string): Promise<string> {
  * so resuming always starts cleanly from the exact durable byte boundary.
  */
 export async function truncateTempFile(tempRelPath: string, safeSize: number): Promise<void> {
+	const zigRes = await callZigStorageJson<{ ok: boolean }>('/chunks/truncate', {
+		path: tempRelPath,
+		size: safeSize
+	});
+	if (zigRes?.ok) return;
+
 	const absPath = resolveDiskPath(tempRelPath);
 	const handle = await fsp.open(absPath, 'r+');
 	try {
@@ -168,6 +187,30 @@ export async function writeChunkStreamAtOffset(params: {
 	expectedSha256?: string | null;
 }): Promise<{ bytesWritten: number; sha256: string }> {
 	const maxAllowed = params.maxChunkBytes ?? MAX_UPLOAD_CHUNK_BYTES;
+
+	// Prefer native Zig storage engine (streams directly to disk with positional writes + fsync)
+	const zigAttempt = await zigWriteChunkStream({
+		tempRelPath: params.tempRelPath,
+		offset: params.offset,
+		totalBytes: params.totalBytes,
+		maxChunkBytes: maxAllowed,
+		expectedSha256: params.expectedSha256,
+		body: params.body
+	});
+	if (zigAttempt) {
+		if (zigAttempt.ok) {
+			return { bytesWritten: zigAttempt.bytesWritten, sha256: zigAttempt.sha256 };
+		}
+		const msg =
+			zigAttempt.error === 'checksum_mismatch'
+				? 'Falha de integridade SHA-256 no bloco recebido. Reenvie o chunk.'
+				: zigAttempt.error === 'chunk_too_large'
+					? `Chunk excede o limite máximo de ${Math.round(maxAllowed / (1024 * 1024))} MB.`
+					: zigAttempt.error === 'exceeds_total'
+						? 'Chunk ultrapassa o tamanho total declarado do arquivo.'
+						: 'Erro ao gravar chunk no armazenamento.';
+		throw Object.assign(new Error(msg), { statusCode: zigAttempt.status });
+	}
 
 	return withIoSlot(async () => {
 		await ensureStorageDir();
@@ -232,6 +275,20 @@ export async function finalizeChunkTempFile(tempRelPath: string): Promise<{
 	sizeBytes: number;
 	sha256: string;
 }> {
+	const zigRes = await callZigStorageJson<{
+		ok: boolean;
+		diskPath?: string;
+		sizeBytes?: number;
+		sha256?: string;
+	}>('/chunks/finalize', { path: tempRelPath }, 180_000);
+	if (zigRes?.ok && zigRes.diskPath && typeof zigRes.sizeBytes === 'number' && zigRes.sha256) {
+		return {
+			diskPath: zigRes.diskPath,
+			sizeBytes: zigRes.sizeBytes,
+			sha256: zigRes.sha256
+		};
+	}
+
 	return withIoSlot(async () => {
 		await ensureStorageDir();
 		const absTemp = resolveDiskPath(tempRelPath);
@@ -266,6 +323,8 @@ export async function finalizeChunkTempFile(tempRelPath: string): Promise<{
 
 export async function removeTempFile(tempRelPath: string | null): Promise<void> {
 	if (!tempRelPath) return;
+	const zigRes = await callZigStorageJson<{ ok: boolean }>('/chunks/remove', { path: tempRelPath });
+	if (zigRes?.ok) return;
 	try {
 		await fsp.unlink(resolveDiskPath(tempRelPath));
 	} catch {
@@ -278,6 +337,9 @@ export async function saveBufferAsBlob(buffer: Buffer): Promise<{
 	sizeBytes: number;
 	sha256: string;
 }> {
+	const zigRes = await zigWriteBlobBuffer(buffer);
+	if (zigRes) return zigRes;
+
 	return withIoSlot(async () => {
 		await ensureStorageDir();
 		const id = crypto.randomUUID();
@@ -319,6 +381,8 @@ export async function deleteDiskBlobIfUnreferenced(diskPath: string | null): Pro
 	);
 	const refs = Number(rows[0]?.refs ?? 0);
 	if (refs === 0) {
+		const zigRes = await callZigStorageJson<{ ok: boolean }>('/blobs/delete', { path: diskPath });
+		if (zigRes?.ok) return;
 		try {
 			const absPath = resolveDiskPath(diskPath);
 			await fsp.unlink(absPath);

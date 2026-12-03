@@ -144,8 +144,11 @@ export async function runStorageMaintenance(options?: {
 			}
 		}
 
-		// 5. Clean orphan thumbnails & stale .tmp.jpg files
-		const thumbFiles = await listFilesRecursive(path.join(rootAbs, 'thumbs'));
+		// 5. Clean orphan thumbnails & transcodes + stale .tmp.* files
+		const thumbFiles = [
+			...(await listFilesRecursive(path.join(rootAbs, 'thumbs'))),
+			...(await listFilesRecursive(path.join(rootAbs, 'transcodes')))
+		];
 		for (const abs of thumbFiles) {
 			const name = path.basename(abs);
 			const nodeIdPrefix = name.slice(0, 36);

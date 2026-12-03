@@ -12,3 +12,6 @@ plans
 *.log
 *.tar
 *.tar.gz
+.zig-cache
+**/zig-out
+**/.zig-cache

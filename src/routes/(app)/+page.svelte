@@ -1844,9 +1844,20 @@
 {/if}
 
 {#if previewNode}
+	{@const previewCat = getFileCategory(previewNode.type, previewNode.mime_type, previewNode.name)}
+	{@const previewGalleryItems = nodes.filter((n) => {
+		if (n.type !== 'file') return false;
+		const c = getFileCategory(n.type, n.mime_type, n.name);
+		if (previewCat === 'image') return c === 'image';
+		if (previewCat === 'video') return c === 'video';
+		if (previewCat === 'audio') return c === 'audio';
+		return isPreviewable(n.mime_type, n.name);
+	})}
 	{#await import('$lib/components/explorer/PreviewModal.svelte') then { default: PreviewModal }}
 		<PreviewModal
 			node={previewNode}
+			items={previewGalleryItems}
+			onNavigate={(next) => (previewNode = next)}
 			onClose={() => (previewNode = null)}
 			onRequestCrop={(n) => {
 				previewNode = null;
