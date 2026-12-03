@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { getEffectivePermission } from '$lib/server/permissions';
 import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
+import { zigStreamBlob } from '$lib/server/storageClient';
 import { logAudit } from '$lib/server/auth';
 
 export const HEAD: RequestHandler = async ({ locals, params }) => {
@@ -78,6 +79,28 @@ export const GET: RequestHandler = async ({ locals, params, url, request, getCli
 		'X-File-Size': String(fileSize),
 		...(etag ? { ETag: etag } : {})
 	};
+
+	// Delegate heavy file streaming directly to native Zig storage daemon when running
+	const zigRes = await zigStreamBlob(node.disk_path, rangeHeader);
+	if (zigRes) {
+		if (zigRes.status === 416) {
+			return new Response('Range Not Satisfiable', {
+				status: 416,
+				headers: { 'Content-Range': `bytes */${fileSize}` }
+			});
+		}
+		const contentLen = zigRes.headers.get('content-length');
+		const contentRange = zigRes.headers.get('content-range');
+		return new Response(zigRes.body, {
+			status: zigRes.status,
+			headers: {
+				...commonHeaders,
+				...(contentLen ? { 'Content-Length': contentLen } : {}),
+				...(contentRange ? { 'Content-Range': contentRange } : {}),
+				'Cache-Control': zigRes.status === 206 ? 'no-transform' : 'private, no-transform, max-age=60'
+			}
+		});
+	}
 
 	if (rangeHeader && fileSize > 0) {
 		const match = rangeHeader.match(/bytes=(\d*)-(\d*)/);
