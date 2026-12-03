@@ -250,6 +250,13 @@
 	}
 </script>
 
+<svelte:window
+	onclick={() => (wsDropdownOpen = false)}
+	onkeydown={(e) => {
+		if (e.key === 'Escape') wsDropdownOpen = false;
+	}}
+/>
+
 <div class="flex h-dvh w-full overflow-hidden bg-[#0b101b] text-slate-100">
 	{#if mobileOpen}
 		<button
@@ -275,7 +282,12 @@
 				{#if activeWs}
 					<button
 						type="button"
-						onclick={() => (wsDropdownOpen = !wsDropdownOpen)}
+						onclick={(e) => {
+							e.stopPropagation();
+							wsDropdownOpen = !wsDropdownOpen;
+						}}
+						aria-expanded={wsDropdownOpen}
+						aria-haspopup="menu"
 						class="flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-xl border border-[#1f2d45] bg-[#131c2e] px-3 py-2.5 text-left transition hover:border-accent-500/40"
 					>
 						<div class="flex min-w-0 items-center gap-3">
@@ -335,7 +347,13 @@
 			</div>
 
 			{#if activeWs && wsDropdownOpen}
-				<div class="absolute inset-x-3 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#2a3b58] bg-[#111929] p-1.5 shadow-2xl">
+				<div
+					role="menu"
+					tabindex="-1"
+					onclick={(e) => e.stopPropagation()}
+					onkeydown={(e) => e.stopPropagation()}
+					class="absolute inset-x-3 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#2a3b58] bg-[#111929] p-1.5 shadow-2xl"
+				>
 					<p class="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
 						{i18n.t('nav.your_workspaces')} ({workspaceStore.workspaces.length})
 					</p>
