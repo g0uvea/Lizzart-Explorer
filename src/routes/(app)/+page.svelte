@@ -1315,7 +1315,7 @@
 			oncontextmenu={(e) => openContextMenu(e, null)}
 			role="region"
 			aria-label="Área de conteúdo dos arquivos"
-			class="relative flex min-h-[280px] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl"
+			class="relative flex min-h-[280px] min-w-0 flex-1 flex-col rounded-2xl"
 		>
 			{#if marquee}
 				{@const rectL = Math.min(marquee.startX, marquee.curX)}
