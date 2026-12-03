@@ -60,6 +60,14 @@ export PUBLIC_PORT="${SAVED_PORT:-${PORT:-3000}}"
 export APP_INTERNAL_PORT="${APP_INTERNAL_PORT:-3001}"
 export HOST="127.0.0.1"
 export PORT="${APP_INTERNAL_PORT}"
+export MEDIA_HOST="${MEDIA_HOST:-127.0.0.1}"
+export MEDIA_PORT="${MEDIA_PORT:-3002}"
+export MEDIA_WORKERS="${MEDIA_WORKERS:-2}"
+export MEDIA_SERVICE_URL="http://${MEDIA_HOST}:${MEDIA_PORT}"
+export STORAGE_HOST="${STORAGE_HOST:-127.0.0.1}"
+export STORAGE_PORT="${STORAGE_PORT:-3003}"
+export STORAGE_WORKERS="${STORAGE_WORKERS:-4}"
+export STORAGE_SERVICE_URL="http://${STORAGE_HOST}:${STORAGE_PORT}"
 export BODY_SIZE_LIMIT="Infinity"
 export NODE_ENV="production"
 export PROTOCOL_HEADER="${PROTOCOL_HEADER:-x-forwarded-proto}"
@@ -73,11 +81,15 @@ export ADDRESS_HEADER="${ADDRESS_HEADER:-x-real-ip}"
 TOTAL_MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 2048)
 if [ "${PERFORMANCE_MODE:-}" = "legacy_mobile" ] || [ "${TOTAL_MEM_MB}" -le 1200 ]; then
 	echo "[Lizzart All-in-One] Modo Ultra-Leve detectado (RAM: ${TOTAL_MEM_MB} MB) — ajustando MariaDB buffer pool para 32M..."
+	export MEDIA_WORKERS="1"
+	export STORAGE_WORKERS="2"
 	sed -i 's/innodb_buffer_pool_size = .*/innodb_buffer_pool_size = 32M/' /etc/mysql/mariadb.conf.d/99-lizzart.cnf || true
 	sed -i 's/max_connections = .*/max_connections = 25/' /etc/mysql/mariadb.conf.d/99-lizzart.cnf || true
 	sed -i 's/worker_processes .*/worker_processes 1;/' /etc/nginx/nginx.conf || true
 elif [ "${PERFORMANCE_MODE:-}" = "ultra_fast" ] && [ "${TOTAL_MEM_MB}" -ge 8000 ]; then
 	echo "[Lizzart All-in-One] Modo Industrial detectado (RAM: ${TOTAL_MEM_MB} MB) — ajustando MariaDB buffer pool para 1024M..."
+	export MEDIA_WORKERS="4"
+	export STORAGE_WORKERS="8"
 	sed -i 's/innodb_buffer_pool_size = .*/innodb_buffer_pool_size = 1024M/' /etc/mysql/mariadb.conf.d/99-lizzart.cnf || true
 	sed -i 's/max_connections = .*/max_connections = 200/' /etc/mysql/mariadb.conf.d/99-lizzart.cnf || true
 fi
@@ -143,6 +155,20 @@ mariadb --socket=/run/mysqld/mysqld.sock <<-EOSQL
 	FLUSH PRIVILEGES;
 EOSQL
 
+MEDIA_PID=""
+if [ -x /usr/local/bin/lizzart_media ]; then
+	echo "[Lizzart All-in-One] Iniciando motor nativo Zig de mídia (${MEDIA_HOST}:${MEDIA_PORT}, workers=${MEDIA_WORKERS})..."
+	gosu lizzart /usr/local/bin/lizzart_media &
+	MEDIA_PID=$!
+fi
+
+STORAGE_PID=""
+if [ -x /usr/local/bin/lizzart_storage ]; then
+	echo "[Lizzart All-in-One] Iniciando motor nativo Zig de disco/storage (${STORAGE_HOST}:${STORAGE_PORT}, workers=${STORAGE_WORKERS})..."
+	gosu lizzart /usr/local/bin/lizzart_storage &
+	STORAGE_PID=$!
+fi
+
 echo "[Lizzart All-in-One] MariaDB pronto! Iniciando backend Lizzart Explorer (127.0.0.1:${APP_INTERNAL_PORT})..."
 gosu lizzart bun /app/build/index.js &
 APP_PID=$!
@@ -166,17 +192,25 @@ shutdown_all() {
 		kill -TERM "${APP_PID}" 2>/dev/null || true
 		wait "${APP_PID}" 2>/dev/null || true
 	fi
+	if [ -n "${STORAGE_PID}" ] && kill -0 "${STORAGE_PID}" 2>/dev/null; then
+		kill -TERM "${STORAGE_PID}" 2>/dev/null || true
+		wait "${STORAGE_PID}" 2>/dev/null || true
+	fi
+	if [ -n "${MEDIA_PID}" ] && kill -0 "${MEDIA_PID}" 2>/dev/null; then
+		kill -TERM "${MEDIA_PID}" 2>/dev/null || true
+		wait "${MEDIA_PID}" 2>/dev/null || true
+	fi
 	if kill -0 "${DB_PID}" 2>/dev/null; then
 		mariadb-admin --socket=/run/mysqld/mysqld.sock shutdown >/dev/null 2>&1 || kill -TERM "${DB_PID}" 2>/dev/null || true
 		wait "${DB_PID}" 2>/dev/null || true
 	fi
-	echo "[Lizzart All-in-One] Nginx, Aplicação e MariaDB encerrados com segurança."
+	echo "[Lizzart All-in-One] Nginx, Aplicação, Motores Zig (Media+Storage) e MariaDB encerrados com segurança."
 	exit 0
 }
 
 trap shutdown_all SIGTERM SIGINT SIGQUIT
 
-# Supervise Nginx, MariaDB and App: auto-recover App/Nginx on transient crashes
+# Supervise Nginx, Zig Media, Zig Storage, MariaDB and App
 while true; do
 	if [ "${SHUTTING_DOWN}" -eq 1 ]; then
 		sleep 1
@@ -186,6 +220,16 @@ while true; do
 		echo "[Lizzart All-in-One] Nginx encerrou inesperadamente. Reiniciando Nginx..." >&2
 		nginx -g "daemon off;" &
 		NGINX_PID=$!
+	fi
+	if [ -n "${MEDIA_PID}" ] && ! kill -0 "${MEDIA_PID}" 2>/dev/null; then
+		echo "[Lizzart All-in-One] Motor Zig de mídia encerrou inesperadamente. Reiniciando..." >&2
+		gosu lizzart /usr/local/bin/lizzart_media &
+		MEDIA_PID=$!
+	fi
+	if [ -n "${STORAGE_PID}" ] && ! kill -0 "${STORAGE_PID}" 2>/dev/null; then
+		echo "[Lizzart All-in-One] Motor Zig de storage encerrou inesperadamente. Reiniciando..." >&2
+		gosu lizzart /usr/local/bin/lizzart_storage &
+		STORAGE_PID=$!
 	fi
 	if ! kill -0 "${APP_PID}" 2>/dev/null; then
 		APP_CODE=0

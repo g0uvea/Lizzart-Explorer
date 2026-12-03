@@ -20,7 +20,27 @@ WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production
 
-# Stage 3: Unified Runtime (Nginx + MariaDB + Bun + Lizzart Explorer + CLI)
+# Stage 3: Build native Zig daemons (lizzart_media + lizzart_storage)
+FROM debian:bookworm-slim AS zig-builder
+ARG TARGETARCH=amd64
+WORKDIR /src
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    xz-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && ZIG_ARCH="$( [ "${TARGETARCH}" = "arm64" ] && echo aarch64 || echo x86_64 )" \
+    && curl -fsSL "https://ziglang.org/download/0.17.1/zig-${ZIG_ARCH}-linux-0.17.1.tar.xz" \
+       | tar -xJ -C /usr/local --strip-components=1
+
+COPY modules/lizzart_media /src/lizzart_media
+RUN cd /src/lizzart_media && zig build -Doptimize=ReleaseSafe
+
+COPY modules/lizzart_storage /src/lizzart_storage
+RUN cd /src/lizzart_storage && zig build -Doptimize=ReleaseSafe
+
+# Stage 4: Unified Runtime (Nginx + MariaDB + Bun + Zig Media & Storage Engines + CLI)
 FROM debian:bookworm-slim AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -28,6 +48,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HOST=127.0.0.1 \
     PORT=3000 \
     APP_INTERNAL_PORT=3001 \
+    MEDIA_HOST=127.0.0.1 \
+    MEDIA_PORT=3002 \
+    MEDIA_WORKERS=2 \
+    STORAGE_HOST=127.0.0.1 \
+    STORAGE_PORT=3003 \
+    STORAGE_WORKERS=4 \
     BODY_SIZE_LIMIT=Infinity \
     PROTOCOL_HEADER=x-forwarded-proto \
     HOST_HEADER=x-forwarded-host \
@@ -48,8 +74,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && rm -rf /var/lib/mysql/*
 
-# Copy Bun runtime from builder stage
+# Copy Bun runtime & native Zig daemons (media + storage)
 COPY --from=builder /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=zig-builder /src/lizzart_media/zig-out/bin/lizzart_media /usr/local/bin/lizzart_media
+COPY --from=zig-builder /src/lizzart_storage/zig-out/bin/lizzart_storage /usr/local/bin/lizzart_storage
 
 # Create non-root app user
 RUN groupadd --system --gid 1001 lizzart \

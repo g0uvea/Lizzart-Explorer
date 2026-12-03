@@ -43,3 +43,7 @@ Desktop.ini
 coverage/
 test-results/
 playwright-report/
+
+# Zig native module caches & outputs
+.zig-cache/
+zig-out/

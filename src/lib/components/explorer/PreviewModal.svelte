@@ -20,16 +20,21 @@
 		Music,
 		Repeat,
 		Info,
-		Check
+		Check,
+		ChevronLeft,
+		ChevronRight,
+		Loader2
 	} from 'lucide-svelte';
 
 	interface Props {
 		node: StorageNode;
+		items?: StorageNode[];
 		onClose: () => void;
+		onNavigate?: (node: StorageNode) => void;
 		onRequestCrop?: (node: StorageNode) => void;
 	}
 
-	let { node, onClose, onRequestCrop }: Props = $props();
+	let { node, items = [], onClose, onNavigate, onRequestCrop }: Props = $props();
 
 	let category = $derived(getFileCategory(node.type, node.mime_type, node.name));
 	let isGif = $derived(
@@ -38,6 +43,63 @@
 	);
 	let canCrop = $derived(category === 'image' && !isGif);
 	let contentUrl = $derived(`/api/files/${node.id}/content?v=${encodeURIComponent(node.updated_at)}`);
+	let streamUrl = $derived(`/api/files/${node.id}/stream?v=${encodeURIComponent(node.updated_at)}`);
+
+	function prefersTranscodedVideo(n: StorageNode): boolean {
+		const lowerName = n.name.toLowerCase();
+		const lowerMime = (n.mime_type || '').toLowerCase();
+		if (
+			lowerMime === 'video/quicktime' ||
+			lowerMime === 'video/x-matroska' ||
+			lowerMime === 'video/x-msvideo' ||
+			lowerMime === 'video/x-ms-wmv' ||
+			lowerMime === 'video/x-flv' ||
+			lowerMime === 'video/3gpp' ||
+			lowerMime === 'video/mp2t'
+		) {
+			return true;
+		}
+		return /\.(mov|mkv|avi|wmv|flv|3gp|m4v|mts|m2ts|ts|hevc)$/i.test(lowerName);
+	}
+
+	// Video compatibility fallback (auto-switches .mov / HEVC / audio-only black-screen videos to H.264 stream)
+	let useTranscodedStream = $state(false);
+	let videoLoading = $state(false);
+	let videoError = $state<string | null>(null);
+	let videoSrc = $derived(useTranscodedStream ? streamUrl : contentUrl);
+
+	// Gallery navigation
+	let currentIndex = $derived(items.findIndex((item) => item.id === node.id));
+	let hasPrev = $derived(Boolean(onNavigate && currentIndex > 0));
+	let hasNext = $derived(Boolean(onNavigate && currentIndex >= 0 && currentIndex < items.length - 1));
+
+	function goPrev() {
+		if (!hasPrev || !onNavigate) return;
+		onNavigate(items[currentIndex - 1]);
+	}
+
+	function goNext() {
+		if (!hasNext || !onNavigate) return;
+		onNavigate(items[currentIndex + 1]);
+	}
+
+	function handleWindowKeyDown(e: KeyboardEvent) {
+		const tag = (document.activeElement?.tagName || '').toLowerCase();
+		if (['input', 'textarea', 'select'].includes(tag)) return;
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			onClose();
+		} else if (e.key === 'ArrowLeft' && hasPrev) {
+			e.preventDefault();
+			goPrev();
+		} else if (e.key === 'ArrowRight' && hasNext) {
+			e.preventDefault();
+			goNext();
+		} else if (e.key === ' ' && (category === 'video' || category === 'audio')) {
+			e.preventDefault();
+			togglePlay();
+		}
+	}
 
 	// Additional file info popover (houses SHA-256 & technical metadata)
 	let showExtraInfo = $state(false);
@@ -62,8 +124,16 @@
 	let isLooping = $state(false);
 
 	$effect(() => {
+		void node.id;
 		zoom = 1;
 		showExtraInfo = false;
+		isPlaying = false;
+		currentTime = 0;
+		duration = 0;
+		videoError = null;
+		useTranscodedStream = category === 'video' && prefersTranscodedVideo(node);
+		videoLoading = category === 'video';
+
 		if (category === 'code') {
 			loadingText = true;
 			textContent = null;
@@ -83,6 +153,30 @@
 				});
 		}
 	});
+
+	function handleVideoLoadedMetadata(e: Event) {
+		const el = e.currentTarget as HTMLVideoElement;
+		duration = Number.isFinite(el.duration) ? el.duration : 0;
+		// Detect audio-only / black-screen HEVC video in Chromium (videoWidth === 0) and auto-fallback to H.264 stream
+		if (el.videoWidth === 0 && !useTranscodedStream) {
+			useTranscodedStream = true;
+			videoLoading = true;
+			videoError = null;
+			return;
+		}
+		videoLoading = false;
+	}
+
+	function handleVideoError() {
+		if (!useTranscodedStream) {
+			useTranscodedStream = true;
+			videoLoading = true;
+			videoError = null;
+			return;
+		}
+		videoLoading = false;
+		videoError = 'Não foi possível reproduzir este vídeo no navegador. Use o botão Baixar para ver o original.';
+	}
 
 	function formatTime(sec: number): string {
 		if (!Number.isFinite(sec) || sec < 0) return '00:00';
@@ -165,13 +259,13 @@
 	}
 </script>
 
+<svelte:window onkeydown={handleWindowKeyDown} />
+
+<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
 	class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 sm:p-4"
 	onclick={(e) => {
 		if (e.target === e.currentTarget) onClose();
-	}}
-	onkeydown={(e) => {
-		if (e.key === 'Escape') onClose();
 	}}
 	tabindex="-1"
 	role="dialog"
@@ -188,8 +282,13 @@
 				<div class="min-w-0 flex-1">
 					<div class="flex items-center gap-2">
 						<h3 class="truncate text-sm font-semibold text-white sm:text-base">{node.name}</h3>
+						{#if items.length > 1 && currentIndex >= 0}
+							<span class="shrink-0 rounded bg-[#1b273d] px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-300">
+								{currentIndex + 1} / {items.length}
+							</span>
+						{/if}
 						<span class="shrink-0 rounded bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent-300">
-							Original
+							{category === 'video' && useTranscodedStream ? 'Web H.264' : 'Original'}
 						</span>
 						<button
 							type="button"
@@ -345,20 +444,79 @@
 				bind:this={videoStageEl}
 				class="relative flex aspect-video max-h-[74dvh] w-full items-center justify-center overflow-hidden bg-black"
 			>
-				<video
-					bind:this={mediaEl}
-					src={contentUrl}
-					preload="metadata"
-					loop={isLooping}
-					onclick={togglePlay}
-					onplay={() => (isPlaying = true)}
-					onpause={() => (isPlaying = false)}
-					ontimeupdate={() => (currentTime = mediaEl?.currentTime || 0)}
-					onloadedmetadata={() => (duration = mediaEl?.duration || 0)}
-					class="h-full w-full cursor-pointer object-contain"
-				>
-					<track kind="captions" />
-				</video>
+				{#key `${node.id}:${videoSrc}`}
+					<video
+						bind:this={mediaEl}
+						src={videoSrc}
+						preload="metadata"
+						playsinline
+						loop={isLooping}
+						onclick={togglePlay}
+						onplay={() => (isPlaying = true)}
+						onpause={() => (isPlaying = false)}
+						ontimeupdate={() => (currentTime = mediaEl?.currentTime || 0)}
+						onloadedmetadata={handleVideoLoadedMetadata}
+						oncanplay={() => (videoLoading = false)}
+						onwaiting={() => (videoLoading = true)}
+						onplaying={() => (videoLoading = false)}
+						onerror={handleVideoError}
+						class="h-full w-full cursor-pointer object-contain"
+					>
+						<track kind="captions" />
+					</video>
+				{/key}
+
+				{#if videoLoading && !videoError}
+					<div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 backdrop-blur-[2px]">
+						<Loader2 class="h-8 w-8 animate-spin text-accent-400" />
+						<span class="rounded-lg bg-black/70 px-3 py-1 text-xs font-medium text-slate-200">
+							{useTranscodedStream ? 'Convertendo vídeo para reprodução compatível (H.264)...' : 'Carregando vídeo...'}
+						</span>
+					</div>
+				{/if}
+
+				{#if videoError}
+					<div class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center">
+						<p class="max-w-md text-sm text-slate-200">{videoError}</p>
+						<button
+							type="button"
+							onclick={startDownload}
+							class="inline-flex items-center gap-2 rounded-xl bg-accent-600 px-4 py-2 text-xs font-semibold text-white hover:bg-accent-500"
+						>
+							<Download class="h-4 w-4" />
+							Baixar original
+						</button>
+					</div>
+				{/if}
+
+				{#if hasPrev}
+					<button
+						type="button"
+						onclick={(e) => {
+							e.stopPropagation();
+							goPrev();
+						}}
+						class="absolute top-1/2 left-3 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white shadow-lg backdrop-blur-md transition hover:scale-105 hover:border-accent-400/60 hover:bg-accent-600/80"
+						title="Vídeo anterior (←)"
+						aria-label="Vídeo anterior"
+					>
+						<ChevronLeft class="h-5 w-5" />
+					</button>
+				{/if}
+				{#if hasNext}
+					<button
+						type="button"
+						onclick={(e) => {
+							e.stopPropagation();
+							goNext();
+						}}
+						class="absolute top-1/2 right-3 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white shadow-lg backdrop-blur-md transition hover:scale-105 hover:border-accent-400/60 hover:bg-accent-600/80"
+						title="Próximo vídeo (→)"
+						aria-label="Próximo vídeo"
+					>
+						<ChevronRight class="h-5 w-5" />
+					</button>
+				{/if}
 			</div>
 
 			<!-- MODAL FOOTER: Video Player Controls (Play/Pause, Time, Progress Bar, Volume, Speed, Loop, Fullscreen) -->
@@ -470,13 +628,44 @@
 			<!-- Non-video content preview area -->
 			<div class="flex-1 overflow-auto bg-[#080c14] {category === 'image' ? 'p-2 sm:p-3' : 'p-4'}">
 				{#if category === 'image'}
-					<div class="flex max-h-[78dvh] min-h-[160px] items-center justify-center overflow-auto">
-						<img
-							src={contentUrl}
-							alt={node.name}
-							style="transform: scale({zoom}); transform-origin: center;"
-							class="max-h-[75dvh] max-w-full rounded-lg object-contain shadow-2xl transition-transform duration-150"
-						/>
+					<div class="relative flex max-h-[78dvh] min-h-[220px] items-center justify-center">
+						<div class="flex max-h-[78dvh] w-full items-center justify-center overflow-auto px-10 sm:px-14">
+							<img
+								src={contentUrl}
+								alt={node.name}
+								style="transform: scale({zoom}); transform-origin: center;"
+								class="max-h-[75dvh] max-w-full rounded-lg object-contain shadow-2xl transition-transform duration-150"
+							/>
+						</div>
+
+						{#if hasPrev}
+							<button
+								type="button"
+								onclick={(e) => {
+									e.stopPropagation();
+									goPrev();
+								}}
+								class="absolute top-1/2 left-2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white shadow-lg backdrop-blur-md transition hover:scale-105 hover:border-accent-400/60 hover:bg-accent-600/85 sm:left-3 sm:h-11 sm:w-11"
+								title="Imagem anterior (←)"
+								aria-label="Imagem anterior"
+							>
+								<ChevronLeft class="h-5 w-5 sm:h-6 sm:w-6" />
+							</button>
+						{/if}
+						{#if hasNext}
+							<button
+								type="button"
+								onclick={(e) => {
+									e.stopPropagation();
+									goNext();
+								}}
+								class="absolute top-1/2 right-2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white shadow-lg backdrop-blur-md transition hover:scale-105 hover:border-accent-400/60 hover:bg-accent-600/85 sm:right-3 sm:h-11 sm:w-11"
+								title="Próxima imagem (→)"
+								aria-label="Próxima imagem"
+							>
+								<ChevronRight class="h-5 w-5 sm:h-6 sm:w-6" />
+							</button>
+						{/if}
 					</div>
 				{:else if category === 'audio'}
 					<div class="mx-auto my-8 max-w-xl rounded-2xl border border-[#1f2d45] bg-[#111929] p-8 shadow-xl">
