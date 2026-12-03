@@ -148,7 +148,7 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress }
 		return json({ error: 'Cota de armazenamento da workspace excedida.' }, { status: 413 });
 	}
 
-	const blob = await saveBufferAsBlob(buf);
+	const blob = await saveBufferAsBlob(buf, { workspaceId, fileName });
 	const id = crypto.randomUUID();
 	const db = getPool();
 

@@ -17,8 +17,10 @@ import {
 } from '../src/lib/server/auth';
 import {
 	deleteDiskBlobIfUnreferenced,
+	ensureWorkspaceDir,
 	getStorageRoot,
-	inspectStorageDirectory
+	inspectStorageDirectory,
+	removeWorkspaceDir
 } from '../src/lib/server/storage';
 import {
 	listAllWorkspacesAdmin,
@@ -529,13 +531,14 @@ async function cmdWorkspace(args: string[]) {
 
 		const id = crypto.randomUUID();
 		const slug = `${slugifyWorkspace(name)}-${id.slice(0, 6)}`;
+		const storageDir = await ensureWorkspaceDir(id);
 		await db.query(
 			`INSERT INTO workspaces (id, name, slug, description, color, quota_bytes, used_bytes, is_active)
 			 VALUES (?, ?, ?, ?, ?, ?, 0, 1)`,
 			[id, name, slug, desc, color, quotaBytes]
 		);
 		console.log(
-			`${C.emerald}✔ Workspace "${name}" created! (Slug: ${slug}, Quota: ${formatBytes(quotaBytes)})${C.reset}`
+			`${C.emerald}✔ Workspace "${name}" created! (ID: ${id}, Slug: ${slug}, Path: ${storageDir.absDir}, Quota: ${formatBytes(quotaBytes)})${C.reset}`
 		);
 		return;
 	}
@@ -679,6 +682,7 @@ async function cmdWorkspace(args: string[]) {
 		for (const f of files) {
 			await deleteDiskBlobIfUnreferenced(String(f.disk_path));
 		}
+		await removeWorkspaceDir(String(ws.id));
 		console.log(`${C.emerald}✔ Workspace "${ws.name}" and its ${files.length} file(s) permanently deleted.${C.reset}`);
 		return;
 	}

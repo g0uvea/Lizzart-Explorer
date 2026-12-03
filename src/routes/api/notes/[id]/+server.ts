@@ -113,7 +113,10 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 
 	if (typeof body.content === 'string') {
 		const buf = Buffer.from(body.content, 'utf8');
-		const blob = await saveBufferAsBlob(buf);
+		const blob = await saveBufferAsBlob(buf, {
+			workspaceId: node.workspace_id,
+			fileName: nextName
+		});
 		nextDiskPath = blob.diskPath;
 		nextSizeBytes = blob.sizeBytes;
 		nextSha256 = blob.sha256;

@@ -60,14 +60,19 @@ export const POST: RequestHandler = async ({ locals, params, request, getClientA
 		);
 	}
 
-	const { diskPath, sizeBytes, sha256 } = await saveBufferAsBlob(buffer);
 	const outMime = file.type || 'image/png';
 	const ext = outMime === 'image/webp' ? '.webp' : outMime === 'image/jpeg' ? '.jpg' : '.png';
+	const baseNoExt = node.name.replace(/\.[^.]+$/, '');
+	const newName = `${baseNoExt}${ext}`;
+	const copyName = `${baseNoExt} (recortada)${ext}`;
+
+	const { diskPath, sizeBytes, sha256 } = await saveBufferAsBlob(buffer, {
+		workspaceId: targetWorkspaceId,
+		fileName: mode === 'replace' ? newName : copyName
+	});
 
 	if (mode === 'replace') {
 		const oldDiskPath = node.disk_path;
-		const baseNoExt = node.name.replace(/\.[^.]+$/, '');
-		const newName = `${baseNoExt}${ext}`;
 
 		await db.query(
 			'UPDATE storage_nodes SET name = ?, mime_type = ?, size_bytes = ?, disk_path = ?, sha256 = ? WHERE id = ?',
@@ -90,8 +95,6 @@ export const POST: RequestHandler = async ({ locals, params, request, getClientA
 	}
 
 	const newId = crypto.randomUUID();
-	const baseNoExt = node.name.replace(/\.[^.]+$/, '');
-	const copyName = `${baseNoExt} (recortada)${ext}`;
 	const targetParent = targetWorkspaceId === node.workspace_id ? node.parent_id : null;
 
 	await db.query(
