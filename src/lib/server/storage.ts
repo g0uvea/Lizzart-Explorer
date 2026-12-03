@@ -274,16 +274,20 @@ export async function writeChunkStreamAtOffset(params: {
 }): Promise<{ bytesWritten: number; sha256: string }> {
 	const maxAllowed = params.maxChunkBytes ?? MAX_UPLOAD_CHUNK_BYTES;
 
-	// Prefer native Zig storage engine (streams directly to disk with positional writes + fsync)
+	// Prefer native Zig storage engine (streams directly to disk with positional writes + fsync).
+	// Tee the stream so if Zig is unavailable or crashes mid-request, the Node/Bun fallback
+	// still receives an unlocked, unread stream.
+	const [zigBody, fallbackBody] = params.body.tee();
 	const zigAttempt = await zigWriteChunkStream({
 		tempRelPath: params.tempRelPath,
 		offset: params.offset,
 		totalBytes: params.totalBytes,
 		maxChunkBytes: maxAllowed,
 		expectedSha256: params.expectedSha256,
-		body: params.body
+		body: zigBody
 	});
 	if (zigAttempt) {
+		await fallbackBody.cancel().catch(() => {});
 		if (zigAttempt.ok) {
 			return { bytesWritten: zigAttempt.bytesWritten, sha256: zigAttempt.sha256 };
 		}
@@ -297,17 +301,19 @@ export async function writeChunkStreamAtOffset(params: {
 						: 'Erro ao gravar chunk no armazenamento.';
 		throw Object.assign(new Error(msg), { statusCode: zigAttempt.status });
 	}
+	await zigBody.cancel().catch(() => {});
 
 	return withIoSlot(async () => {
 		await ensureStorageDir();
 		const absPath = resolveDiskPath(params.tempRelPath);
 		const handle = await fsp.open(absPath, 'r+').catch(async () => fsp.open(absPath, 'w+'));
 
-		let written = 0;
-		const hash = crypto.createHash('sha256');
-		const reader = params.body.getReader();
-
+		let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 		try {
+			let written = 0;
+			const hash = crypto.createHash('sha256');
+			reader = fallbackBody.getReader();
+
 			while (true) {
 				const { done, value } = await reader.read();
 				if (done) break;
@@ -348,10 +354,10 @@ export async function writeChunkStreamAtOffset(params: {
 			await handle.datasync();
 			return { bytesWritten: written, sha256: computedSha };
 		} catch (err) {
-			reader.cancel().catch(() => {});
+			await reader?.cancel().catch(() => {});
 			throw err;
 		} finally {
-			await handle.close();
+			await handle.close().catch(() => {});
 		}
 	});
 }
