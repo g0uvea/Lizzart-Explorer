@@ -3,7 +3,11 @@ import type { RequestHandler } from './$types';
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '$lib/server/db';
 import { logAudit, MIN_WORKSPACE_QUOTA_GB } from '$lib/server/auth';
-import { deleteDiskBlobIfUnreferenced, removeTempFile } from '$lib/server/storage';
+import {
+	deleteDiskBlobIfUnreferenced,
+	removeTempFile,
+	removeWorkspaceDir
+} from '$lib/server/storage';
 
 export const PATCH: RequestHandler = async ({ locals, params, request, getClientAddress }) => {
 	if (!locals.user || locals.user.role !== 'admin') {
@@ -102,6 +106,7 @@ export const DELETE: RequestHandler = async ({ locals, params, getClientAddress 
 	for (const t of tempRows) {
 		if (t.temp_path) await removeTempFile(String(t.temp_path));
 	}
+	await removeWorkspaceDir(params.id);
 
 	await logAudit({
 		userId: locals.user.id,

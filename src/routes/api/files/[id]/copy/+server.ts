@@ -4,6 +4,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import crypto from 'node:crypto';
 import { getPool } from '$lib/server/db';
 import { getEffectivePermission } from '$lib/server/permissions';
+import { copyBlobToWorkspace } from '$lib/server/storage';
 import {
 	getWorkspaceMembership,
 	recalculateWorkspaceUsedBytes
@@ -57,6 +58,12 @@ export const POST: RequestHandler = async ({ locals, params, request, getClientA
 	const newId = crypto.randomUUID();
 	const targetParent = targetWorkspaceId === node.workspace_id ? node.parent_id : null;
 
+	let nextDiskPath = node.disk_path;
+	if (node.disk_path) {
+		const copied = await copyBlobToWorkspace(node.disk_path, targetWorkspaceId, copyName);
+		nextDiskPath = copied.diskPath;
+	}
+
 	await db.query(
 		`INSERT INTO storage_nodes (id, workspace_id, created_by, parent_id, type, name, mime_type, size_bytes, disk_path, sha256)
 		 VALUES (?, ?, ?, ?, 'file', ?, ?, ?, ?, ?)`,
@@ -68,7 +75,7 @@ export const POST: RequestHandler = async ({ locals, params, request, getClientA
 			copyName,
 			node.mime_type,
 			size,
-			node.disk_path,
+			nextDiskPath,
 			node.sha256
 		]
 	);

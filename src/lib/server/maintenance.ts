@@ -127,8 +127,11 @@ export async function runStorageMaintenance(options?: {
 			}
 		}
 
-		// 4. Clean orphan blobs not referenced by any storage_nodes row
-		const blobFiles = await listFilesRecursive(path.join(rootAbs, 'blobs'));
+		// 4. Clean orphan blobs not referenced by any storage_nodes row (legacy blobs/ + workspaces/)
+		const blobFiles = [
+			...(await listFilesRecursive(path.join(rootAbs, 'blobs'))),
+			...(await listFilesRecursive(path.join(rootAbs, 'workspaces')))
+		];
 		for (const abs of blobFiles) {
 			const rel = path.relative(rootAbs, abs).replace(/\\/g, '/');
 			if (validDiskPaths.has(rel)) continue;

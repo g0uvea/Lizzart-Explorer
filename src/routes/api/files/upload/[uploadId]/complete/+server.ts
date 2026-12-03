@@ -80,7 +80,10 @@ export const POST: RequestHandler = async ({ locals, params, getClientAddress })
 
 	let finalized;
 	try {
-		finalized = await finalizeChunkTempFile(String(session.temp_path));
+		finalized = await finalizeChunkTempFile(String(session.temp_path), {
+			workspaceId,
+			fileName
+		});
 	} catch {
 		return json({ error: 'Arquivo parcial não encontrado para finalização.' }, { status: 400 });
 	}

@@ -41,9 +41,63 @@ fn computeFileSha256(io: Io, abs_path: []const u8) !struct { size: u64, hex: [64
     return .{ .size = st.size, .hex = hex };
 }
 
+/// Ensures `workspaces/<workspace_id>` exists inside the storage root.
+pub fn ensureWorkspaceDir(ctx: *config.StorageContext, workspace_id: []const u8) ![]u8 {
+    if (!path_guard.isValidWorkspaceId(workspace_id)) return error.InvalidPath;
+    try ctx.ensureSubdirs();
+    const rel_dir = try std.fmt.allocPrint(ctx.gpa, "workspaces/{s}", .{workspace_id});
+    errdefer ctx.gpa.free(rel_dir);
+    const abs_dir = try path_guard.resolveSafe(ctx.gpa, ctx.root_path, rel_dir);
+    defer ctx.gpa.free(abs_dir);
+    try Dir.cwd().createDirPath(ctx.io, abs_dir);
+    return rel_dir;
+}
+
+fn allocateDestinationPath(
+    ctx: *config.StorageContext,
+    workspace_id: ?[]const u8,
+    file_name: ?[]const u8,
+) ![]u8 {
+    var uuid_buf: [36]u8 = undefined;
+    const uuid = path_guard.generateUuidV4(ctx.io, &uuid_buf);
+
+    if (workspace_id) |ws_id| {
+        if (path_guard.isValidWorkspaceId(ws_id)) {
+            const rel_dir = try ensureWorkspaceDir(ctx, ws_id);
+            defer ctx.gpa.free(rel_dir);
+
+            var suffix_buf: [80]u8 = undefined;
+            const suffix = if (file_name) |fn_raw|
+                path_guard.sanitizeDiskSuffix(fn_raw, &suffix_buf)
+            else
+                "";
+
+            if (suffix.len > 0) {
+                return std.fmt.allocPrint(ctx.gpa, "{s}/{s}_{s}", .{ rel_dir, uuid, suffix });
+            }
+            return std.fmt.allocPrint(ctx.gpa, "{s}/{s}", .{ rel_dir, uuid });
+        }
+    }
+
+    const prefix = uuid[0..2];
+    const rel_dir = try std.fmt.allocPrint(ctx.gpa, "blobs/{s}", .{prefix});
+    defer ctx.gpa.free(rel_dir);
+    const abs_dir = try path_guard.resolveSafe(ctx.gpa, ctx.root_path, rel_dir);
+    defer ctx.gpa.free(abs_dir);
+    try Dir.cwd().createDirPath(ctx.io, abs_dir);
+
+    return std.fmt.allocPrint(ctx.gpa, "blobs/{s}/{s}", .{ prefix, uuid });
+}
+
 /// Finalizes a `.part` upload: streams SHA-256 over the file and atomically moves it
-/// into `blobs/<prefix>/<uuid>`. Caller owns `result.disk_path`.
-pub fn finalizePartToBlob(ctx: *config.StorageContext, temp_rel_path: []const u8) !BlobMeta {
+/// into `workspaces/<workspace_id>/<uuid>[_<fileName>]` (or legacy `blobs/<prefix>/<uuid>`).
+/// Caller owns `result.disk_path`.
+pub fn finalizePartToBlob(
+    ctx: *config.StorageContext,
+    temp_rel_path: []const u8,
+    workspace_id: ?[]const u8,
+    file_name: ?[]const u8,
+) !BlobMeta {
     try ctx.ensureSubdirs();
     const abs_temp = try path_guard.resolveSafe(ctx.gpa, ctx.root_path, temp_rel_path);
     defer ctx.gpa.free(abs_temp);
@@ -53,17 +107,7 @@ pub fn finalizePartToBlob(ctx: *config.StorageContext, temp_rel_path: []const u8
 
     const hashed = try computeFileSha256(ctx.io, abs_temp);
 
-    var uuid_buf: [36]u8 = undefined;
-    const uuid = path_guard.generateUuidV4(ctx.io, &uuid_buf);
-    const prefix = uuid[0..2];
-
-    const rel_dir = try std.fmt.allocPrint(ctx.gpa, "blobs/{s}", .{prefix});
-    defer ctx.gpa.free(rel_dir);
-    const abs_dir = try path_guard.resolveSafe(ctx.gpa, ctx.root_path, rel_dir);
-    defer ctx.gpa.free(abs_dir);
-    try Dir.cwd().createDirPath(ctx.io, abs_dir);
-
-    const disk_path = try std.fmt.allocPrint(ctx.gpa, "blobs/{s}/{s}", .{ prefix, uuid });
+    const disk_path = try allocateDestinationPath(ctx, workspace_id, file_name);
     errdefer ctx.gpa.free(disk_path);
 
     const abs_final = try path_guard.resolveSafe(ctx.gpa, ctx.root_path, disk_path);
@@ -78,22 +122,17 @@ pub fn finalizePartToBlob(ctx: *config.StorageContext, temp_rel_path: []const u8
     };
 }
 
-/// Streams an incoming body directly to a new blob file (`blobs/<prefix>/<uuid>`),
-/// returning its relative disk path, byte length, and SHA-256 hex digest.
-pub fn writeBlobFromReader(ctx: *config.StorageContext, reader: *Io.Reader) !BlobMeta {
+/// Streams an incoming body directly to a new file inside `workspaces/<workspace_id>/`
+/// (or legacy `blobs/<prefix>/<uuid>`), returning its relative disk path, byte length, and SHA-256 hex digest.
+pub fn writeBlobFromReader(
+    ctx: *config.StorageContext,
+    reader: *Io.Reader,
+    workspace_id: ?[]const u8,
+    file_name: ?[]const u8,
+) !BlobMeta {
     try ctx.ensureSubdirs();
 
-    var uuid_buf: [36]u8 = undefined;
-    const uuid = path_guard.generateUuidV4(ctx.io, &uuid_buf);
-    const prefix = uuid[0..2];
-
-    const rel_dir = try std.fmt.allocPrint(ctx.gpa, "blobs/{s}", .{prefix});
-    defer ctx.gpa.free(rel_dir);
-    const abs_dir = try path_guard.resolveSafe(ctx.gpa, ctx.root_path, rel_dir);
-    defer ctx.gpa.free(abs_dir);
-    try Dir.cwd().createDirPath(ctx.io, abs_dir);
-
-    const disk_path = try std.fmt.allocPrint(ctx.gpa, "blobs/{s}/{s}", .{ prefix, uuid });
+    const disk_path = try allocateDestinationPath(ctx, workspace_id, file_name);
     errdefer ctx.gpa.free(disk_path);
 
     const abs_final = try path_guard.resolveSafe(ctx.gpa, ctx.root_path, disk_path);

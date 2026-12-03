@@ -51,6 +51,9 @@ export interface WorkspaceAdminRecord {
 	member_count: number;
 	file_count: number;
 	folder_count: number;
+	storage_rel_path: string;
+	storage_abs_path: string;
+	storage_dir_exists: boolean;
 	created_at: string;
 	updated_at: string;
 	members: WorkspaceMemberRecord[];

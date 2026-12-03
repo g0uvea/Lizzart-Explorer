@@ -7,7 +7,7 @@ STORAGE_DIR="${DATA_DIR}/storage"
 CONFIG_DIR="${DATA_DIR}/config"
 ENV_FILE="${CONFIG_DIR}/.env"
 
-mkdir -p "${MARIADB_DIR}" "${STORAGE_DIR}" "${CONFIG_DIR}" /run/mysqld
+mkdir -p "${MARIADB_DIR}" "${STORAGE_DIR}" "${STORAGE_DIR}/workspaces" "${CONFIG_DIR}" /run/mysqld
 chown -R mysql:mysql "${MARIADB_DIR}" /run/mysqld
 chown -R lizzart:lizzart "${STORAGE_DIR}" "${CONFIG_DIR}"
 

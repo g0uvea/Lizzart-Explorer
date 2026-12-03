@@ -124,13 +124,25 @@ pub fn handleChunkWrite(ctx: *config.StorageContext, req: *http.Server.Request, 
     helpers.sendJson(req, .ok, resp);
 }
 
-pub fn handleBlobWrite(ctx: *config.StorageContext, req: *http.Server.Request) void {
+pub fn handleBlobWrite(ctx: *config.StorageContext, req: *http.Server.Request, query: []const u8) void {
+    var ws_id_owned: ?[]u8 = null;
+    defer if (ws_id_owned) |v| ctx.gpa.free(v);
+    if (helpers.getQueryParam(query, "workspaceId")) |enc_ws| {
+        ws_id_owned = helpers.percentDecode(ctx.gpa, enc_ws) catch null;
+    }
+
+    var file_name_owned: ?[]u8 = null;
+    defer if (file_name_owned) |v| ctx.gpa.free(v);
+    if (helpers.getQueryParam(query, "fileName")) |enc_fn| {
+        file_name_owned = helpers.percentDecode(ctx.gpa, enc_fn) catch null;
+    }
+
     var transfer_buf: [16 * 1024]u8 = undefined;
     const reader = req.readerExpectContinue(&transfer_buf) catch {
         helpers.sendJson(req, .bad_request, "{\"ok\":false,\"error\":\"body_error\"}");
         return;
     };
-    const meta = blobs.writeBlobFromReader(ctx, reader) catch {
+    const meta = blobs.writeBlobFromReader(ctx, reader, ws_id_owned, file_name_owned) catch {
         helpers.sendJson(req, .internal_server_error, "{\"ok\":false,\"error\":\"blob_write_failed\"}");
         return;
     };

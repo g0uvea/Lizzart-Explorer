@@ -44,7 +44,9 @@
 		Archive,
 		Download,
 		Upload,
-		RotateCcw
+		RotateCcw,
+		Copy,
+		FolderOpen
 	} from 'lucide-svelte';
 
 	let { data } = $props();
@@ -189,6 +191,15 @@
 		return 'Leitor';
 	}
 
+	async function copyText(value: string, label: string) {
+		try {
+			await navigator.clipboard.writeText(value);
+			toast.success(`${label} copiado para a área de transferência!`);
+		} catch {
+			toast.error('Não foi possível copiar automaticamente.');
+		}
+	}
+
 	async function loadOverview() {
 		loading = true;
 		try {
@@ -268,7 +279,9 @@
 			toast.error(payload.error || 'Falha ao criar workspace.');
 			return;
 		}
-		toast.success(`Workspace "${payload.workspace.name}" criada! Agora conecte os usuários desejados.`);
+		toast.success(
+			`Workspace "${payload.workspace.name}" criada! Pasta em disco pronta (ID: ${payload.workspace.id.slice(0, 8)}…).`
+		);
 		showCreateWsModal = false;
 		wsName = '';
 		wsDesc = '';
@@ -1017,8 +1030,52 @@
 								</div>
 							</div>
 
+							<!-- Workspace ID & Disk Directory -->
+							<div class="mt-3.5 space-y-1.5 rounded-xl border border-[#1d2a42] bg-[#0b101b] p-3">
+								<div class="flex items-center justify-between gap-2">
+									<span class="shrink-0 text-[10px] font-medium uppercase tracking-wider text-slate-500">
+										Workspace ID
+									</span>
+									<div class="flex min-w-0 items-center gap-1.5">
+										<code class="truncate font-mono text-[11px] text-accent-300" title={ws.id}>
+											{ws.id}
+										</code>
+										<button
+											type="button"
+											onclick={() => copyText(ws.id, 'ID da workspace')}
+											class="shrink-0 rounded p-1 text-slate-400 hover:bg-[#1a263e] hover:text-white"
+											title="Copiar ID da workspace"
+										>
+											<Copy class="h-3 w-3" />
+										</button>
+									</div>
+								</div>
+								<div class="flex items-center justify-between gap-2 border-t border-[#162135] pt-1.5">
+									<span class="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-slate-500">
+										<FolderOpen class="h-3 w-3 {ws.storage_dir_exists ? 'text-emerald-400' : 'text-amber-400'}" />
+										Pasta no Volume
+									</span>
+									<div class="flex min-w-0 items-center gap-1.5">
+										<code
+											class="truncate font-mono text-[11px] text-slate-300"
+											title={ws.storage_abs_path}
+										>
+											{ws.storage_abs_path}
+										</code>
+										<button
+											type="button"
+											onclick={() => copyText(ws.storage_abs_path, 'Caminho da pasta')}
+											class="shrink-0 rounded p-1 text-slate-400 hover:bg-[#1a263e] hover:text-white"
+											title="Copiar caminho no volume"
+										>
+											<Copy class="h-3 w-3" />
+										</button>
+									</div>
+								</div>
+							</div>
+
 							<!-- Quota Bar -->
-							<div class="mt-4 rounded-xl border border-[#1d2a42] bg-[#0b101b] p-3">
+							<div class="mt-3 rounded-xl border border-[#1d2a42] bg-[#0b101b] p-3">
 								<div class="mb-1.5 flex items-center justify-between text-xs">
 									<span class="text-slate-400">Cota da Workspace</span>
 									<span class="font-mono text-[11px] font-semibold text-slate-200">
@@ -1528,6 +1585,9 @@
 						<p class="mt-1.5 break-all font-mono text-[11px] text-slate-500">
 							Resolvido: <span class="text-slate-300">{diskResolved}</span>
 						</p>
+						<p class="mt-1 break-all font-mono text-[11px] text-slate-500">
+							Workspaces: <span class="text-accent-300">{diskResolved}/workspaces/&lt;id_da_workspace&gt;/</span>
+						</p>
 					{/if}
 				</div>
 
@@ -1768,6 +1828,12 @@
 				</button>
 			</div>
 
+			<div class="rounded-xl border border-accent-500/20 bg-accent-500/10 px-3 py-2 text-[11px] text-accent-200">
+				Ao criar, será gerada automaticamente a pasta física
+				<code class="font-mono text-white">{stats.storage_root || diskResolved || './storage'}/workspaces/&lt;id&gt;/</code>
+				no volume em disco. O banco de dados guarda apenas as referências dos arquivos.
+			</div>
+
 			<div>
 				<label for="wsn" class="mb-1 block text-xs text-slate-400">Nome da Workspace</label>
 				<input id="wsn" type="text" required minlength={2} bind:value={wsName} placeholder="Ex: Financeiro, Engenharia, Home-NAS" class="w-full rounded-xl border border-[#233047] bg-[#0b101b] px-3.5 py-2 text-sm text-white outline-none focus:border-accent-500" />
@@ -1822,6 +1888,29 @@
 				<button type="button" onclick={() => (editWs = null)} class="text-slate-400 hover:text-white">
 					<X class="h-4 w-4" />
 				</button>
+			</div>
+
+			<div class="space-y-1.5 rounded-xl border border-[#1f2d45] bg-[#0b101b] p-3 text-[11px]">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-slate-500">ID:</span>
+					<div class="flex min-w-0 items-center gap-1.5">
+						<code class="truncate font-mono text-accent-300">{editWs.id}</code>
+						<button
+							type="button"
+							onclick={() => copyText(editWs!.id, 'ID da workspace')}
+							class="shrink-0 rounded p-0.5 text-slate-400 hover:text-white"
+							title="Copiar ID"
+						>
+							<Copy class="h-3 w-3" />
+						</button>
+					</div>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="shrink-0 text-slate-500">Pasta:</span>
+					<code class="truncate font-mono text-slate-300" title={editWs.storage_abs_path}>
+						{editWs.storage_abs_path}
+					</code>
+				</div>
 			</div>
 
 			<div>

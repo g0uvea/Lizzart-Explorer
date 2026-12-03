@@ -68,13 +68,21 @@ export async function zigWriteChunkStream(params: {
 	}
 }
 
-export async function zigWriteBlobBuffer(buffer: Buffer): Promise<{
+export async function zigWriteBlobBuffer(
+	buffer: Buffer,
+	options?: { workspaceId?: string; fileName?: string }
+): Promise<{
 	diskPath: string;
 	sizeBytes: number;
 	sha256: string;
 } | null> {
 	try {
-		const res = await fetch(`${STORAGE_SERVICE_URL}/blobs/write`, {
+		const qs = new URLSearchParams();
+		if (options?.workspaceId) qs.set('workspaceId', options.workspaceId);
+		if (options?.fileName) qs.set('fileName', options.fileName);
+		const queryStr = qs.toString();
+		const url = `${STORAGE_SERVICE_URL}/blobs/write${queryStr ? `?${queryStr}` : ''}`;
+		const res = await fetch(url, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/octet-stream' },
 			body: new Uint8Array(buffer)

@@ -4,6 +4,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import crypto from 'node:crypto';
 import { getPool } from '$lib/server/db';
 import { logAudit, MIN_WORKSPACE_QUOTA_GB } from '$lib/server/auth';
+import { ensureWorkspaceDir } from '$lib/server/storage';
 import { listAllWorkspacesAdmin, slugifyWorkspace } from '$lib/server/workspaces';
 
 export const GET: RequestHandler = async ({ locals }) => {
@@ -56,6 +57,21 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress }
 		slug = `${baseSlug}-${id.slice(0, 6)}`;
 	}
 
+	let storageDir: { relDir: string; absDir: string };
+	try {
+		storageDir = await ensureWorkspaceDir(id);
+	} catch (err) {
+		return json(
+			{
+				error:
+					err instanceof Error
+						? `Não foi possível criar a pasta da workspace em disco: ${err.message}`
+						: 'Não foi possível criar a pasta da workspace em disco.'
+			},
+			{ status: 500 }
+		);
+	}
+
 	// Workspace is created standalone (no user auto-connected — admin connects users explicitly)
 	await db.query(
 		`INSERT INTO workspaces (id, name, slug, description, color, quota_bytes, used_bytes, is_active, created_by)
@@ -68,7 +84,7 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress }
 		action: 'admin.workspace_create',
 		targetType: 'workspace',
 		targetId: id,
-		details: `Workspace criada: "${name}" (cota: ${unlimited ? 'Ilimitada' : `${rawQuotaGb} GB`})`,
+		details: `Workspace criada: "${name}" (ID: ${id}, pasta: ${storageDir.absDir}, cota: ${unlimited ? 'Ilimitada' : `${rawQuotaGb} GB`})`,
 		ipAddress: getClientAddress()
 	});
 
@@ -82,7 +98,10 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress }
 				color,
 				quota_bytes: quotaBytes,
 				used_bytes: 0,
-				is_active: true
+				is_active: true,
+				storage_rel_path: storageDir.relDir,
+				storage_abs_path: storageDir.absDir,
+				storage_dir_exists: true
 			}
 		},
 		{ status: 201 }
