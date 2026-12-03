@@ -396,6 +396,56 @@ export function createFileReadStream(
 	);
 }
 
+/**
+ * Safely bridges a Node fs.ReadStream to a Web ReadableStream so client aborts
+ * (e.g. navigating away mid-download/preview) never emit unhandled stream errors under Bun.
+ */
+export function nodeStreamToWebStream(stream: fs.ReadStream): ReadableStream<Uint8Array> {
+	let closed = false;
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			stream.on('data', (chunk: Buffer | string) => {
+				if (closed) return;
+				try {
+					const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+					controller.enqueue(bytes);
+					if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+						stream.pause();
+					}
+				} catch {
+					closed = true;
+					stream.destroy();
+				}
+			});
+			stream.on('end', () => {
+				if (closed) return;
+				closed = true;
+				try {
+					controller.close();
+				} catch {
+					// stream already closed
+				}
+			});
+			stream.on('error', (err) => {
+				if (closed) return;
+				closed = true;
+				try {
+					controller.error(err);
+				} catch {
+					// stream already errored/closed
+				}
+			});
+		},
+		pull() {
+			if (!closed) stream.resume();
+		},
+		cancel() {
+			closed = true;
+			stream.destroy();
+		}
+	});
+}
+
 export async function getFileStat(relativePath: string) {
 	const absPath = resolveDiskPath(relativePath);
 	return fsp.stat(absPath);

@@ -62,6 +62,9 @@ export HOST="127.0.0.1"
 export PORT="${APP_INTERNAL_PORT}"
 export BODY_SIZE_LIMIT="Infinity"
 export NODE_ENV="production"
+export PROTOCOL_HEADER="${PROTOCOL_HEADER:-x-forwarded-proto}"
+export HOST_HEADER="${HOST_HEADER:-x-forwarded-host}"
+export ADDRESS_HEADER="${ADDRESS_HEADER:-x-real-ip}"
 [ -n "${SAVED_ORIGIN}" ] && export ORIGIN="${SAVED_ORIGIN}"
 [ -n "${SAVED_FORCE_HTTPS}" ] && export FORCE_HTTPS="${SAVED_FORCE_HTTPS}"
 [ -n "${SAVED_PERF}" ] && export PERFORMANCE_MODE="${SAVED_PERF}"
@@ -148,7 +151,12 @@ echo "[Lizzart All-in-One] Iniciando Nginx Reverse Proxy na porta pública ${PUB
 nginx -g "daemon off;" &
 NGINX_PID=$!
 
+SHUTTING_DOWN=0
+APP_RESTARTS=0
+LAST_RESTART_TS=0
+
 shutdown_all() {
+	SHUTTING_DOWN=1
 	echo "[Lizzart All-in-One] Encerramento gracioso solicitado..."
 	if kill -0 "${NGINX_PID}" 2>/dev/null; then
 		nginx -s quit 2>/dev/null || kill -TERM "${NGINX_PID}" 2>/dev/null || true
@@ -168,20 +176,37 @@ shutdown_all() {
 
 trap shutdown_all SIGTERM SIGINT SIGQUIT
 
-# Supervise Nginx, MariaDB and App: if any dies unexpectedly, cleanly stop the others
+# Supervise Nginx, MariaDB and App: auto-recover App/Nginx on transient crashes
 while true; do
+	if [ "${SHUTTING_DOWN}" -eq 1 ]; then
+		sleep 1
+		continue
+	fi
 	if ! kill -0 "${NGINX_PID}" 2>/dev/null; then
 		echo "[Lizzart All-in-One] Nginx encerrou inesperadamente. Reiniciando Nginx..." >&2
 		nginx -g "daemon off;" &
 		NGINX_PID=$!
 	fi
 	if ! kill -0 "${APP_PID}" 2>/dev/null; then
+		APP_CODE=0
 		wait "${APP_PID}" || APP_CODE=$?
-		echo "[Lizzart All-in-One] Aplicação encerrou (code=${APP_CODE:-0}). Desligando Nginx e MariaDB com segurança..." >&2
-		kill -TERM "${NGINX_PID}" 2>/dev/null || true
-		mariadb-admin --socket=/run/mysqld/mysqld.sock shutdown >/dev/null 2>&1 || kill -TERM "${DB_PID}" 2>/dev/null || true
-		wait "${DB_PID}" 2>/dev/null || true
-		exit "${APP_CODE:-1}"
+		NOW_TS=$(date +%s)
+		if [ $((NOW_TS - LAST_RESTART_TS)) -gt 30 ]; then
+			APP_RESTARTS=0
+		fi
+		APP_RESTARTS=$((APP_RESTARTS + 1))
+		LAST_RESTART_TS="${NOW_TS}"
+		echo "[Lizzart All-in-One] Aplicação encerrou inesperadamente (code=${APP_CODE}, tentativa=${APP_RESTARTS}/5)." >&2
+		if [ "${APP_RESTARTS}" -ge 5 ]; then
+			echo "[Lizzart All-in-One] Muitas falhas consecutivas na aplicação. Desligando Nginx e MariaDB com segurança..." >&2
+			kill -TERM "${NGINX_PID}" 2>/dev/null || true
+			mariadb-admin --socket=/run/mysqld/mysqld.sock shutdown >/dev/null 2>&1 || kill -TERM "${DB_PID}" 2>/dev/null || true
+			wait "${DB_PID}" 2>/dev/null || true
+			exit "${APP_CODE:-1}"
+		fi
+		sleep 1
+		gosu lizzart bun /app/build/index.js &
+		APP_PID=$!
 	fi
 	if ! kill -0 "${DB_PID}" 2>/dev/null; then
 		echo "[Lizzart All-in-One] MariaDB encerrou inesperadamente. Parando Nginx e aplicação..." >&2

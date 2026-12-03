@@ -1,4 +1,4 @@
-import { json, redirect, type Handle } from '@sveltejs/kit';
+import { json, redirect, type Handle, type HandleServerError } from '@sveltejs/kit';
 import { ensureDatabaseReady, hasAnyAdmin } from '$lib/server/db';
 import {
 	ACCESS_COOKIE_NAME,
@@ -13,6 +13,24 @@ import {
 } from '$lib/server/security';
 import { ensureBackupSchedulerStarted } from '$lib/server/backup';
 import { ensureMaintenanceSchedulerStarted } from '$lib/server/maintenance';
+
+const globalGuards = globalThis as typeof globalThis & { __lizzartProcessGuards?: boolean };
+if (!globalGuards.__lizzartProcessGuards) {
+	globalGuards.__lizzartProcessGuards = true;
+	process.on('unhandledRejection', (reason) => {
+		console.error('[Lizzart UnhandledRejection]', reason);
+	});
+	process.on('uncaughtException', (err) => {
+		console.error('[Lizzart UncaughtException]', err);
+	});
+}
+
+export const handleError: HandleServerError = ({ error, event }) => {
+	console.error('[Lizzart ServerError]', event.request.method, event.url.pathname, error);
+	return {
+		message: 'Erro interno inesperado no servidor.'
+	};
+};
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const pathname = event.url.pathname;

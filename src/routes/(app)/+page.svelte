@@ -90,6 +90,7 @@
 	}
 
 	let fileInputEl = $state<HTMLInputElement | null>(null);
+	let folderInputEl = $state<HTMLInputElement | null>(null);
 	let contentAreaEl = $state<HTMLDivElement | null>(null);
 	let externalDragOver = $state(false);
 
@@ -667,10 +668,167 @@
 		if (canWriteHere) externalDragOver = true;
 	}
 
-	function onExternalDrop(e: DragEvent) {
+	function readAllDirectoryEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
+		return new Promise((resolve, reject) => {
+			const all: FileSystemEntry[] = [];
+			const nextBatch = () => {
+				reader.readEntries((batch) => {
+					if (batch.length === 0) resolve(all);
+					else {
+						all.push(...batch);
+						nextBatch();
+					}
+				}, reject);
+			};
+			nextBatch();
+		});
+	}
+
+	function fileFromEntry(entry: FileSystemFileEntry): Promise<File> {
+		return new Promise((resolve, reject) => {
+			entry.file(resolve, reject);
+		});
+	}
+
+	async function collectDroppedEntry(
+		entry: FileSystemEntry,
+		parentRelDir: string,
+		outFiles: Array<{ file: File; relDir: string }>,
+		outDirs: Set<string>
+	): Promise<void> {
+		if (entry.isFile) {
+			const file = await fileFromEntry(entry as FileSystemFileEntry);
+			outFiles.push({ file, relDir: parentRelDir });
+		} else if (entry.isDirectory) {
+			const dirPath = parentRelDir ? `${parentRelDir}/${entry.name}` : entry.name;
+			outDirs.add(dirPath);
+			const reader = (entry as FileSystemDirectoryEntry).createReader();
+			const children = await readAllDirectoryEntries(reader);
+			for (const child of children) {
+				await collectDroppedEntry(child, dirPath, outFiles, outDirs);
+			}
+		}
+	}
+
+	async function ensureRemoteFolderPath(
+		relDir: string,
+		rootParentId: string | null,
+		wsId: string,
+		cache: Map<string, Promise<string | null>>
+	): Promise<string | null> {
+		if (!relDir) return rootParentId;
+		const cached = cache.get(relDir);
+		if (cached) return cached;
+
+		const promise = (async () => {
+			const parts = relDir.split('/').filter(Boolean);
+			const folderName = parts[parts.length - 1];
+			const parentRel = parts.slice(0, -1).join('/');
+			const resolvedParentId = await ensureRemoteFolderPath(parentRel, rootParentId, wsId, cache);
+
+			const res = await fetch('/api/files/folder', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					name: folderName,
+					workspaceId: wsId,
+					parentId: resolvedParentId
+				})
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error(err.error || `Falha ao criar pasta "${folderName}"`);
+			}
+			const payload = await res.json();
+			return (payload.node?.id as string) ?? resolvedParentId;
+		})();
+
+		cache.set(relDir, promise);
+		return promise;
+	}
+
+	async function uploadStructuredFiles(
+		items: Array<{ file: File; relDir: string }>,
+		extraDirs: string[] = []
+	) {
+		if (!canWriteHere) {
+			toast.warning(
+				'Selecione uma Workspace com permissão de Gestor/Editor ou uma pasta compartilhada editável para fazer upload.'
+			);
+			return;
+		}
+		const targetWsId = activeWsId || '';
+		const rootParentId = parentId;
+		const folderCache = new Map<string, Promise<string | null>>();
+
+		try {
+			for (const dir of extraDirs) {
+				if (dir) await ensureRemoteFolderPath(dir, rootParentId, targetWsId, folderCache);
+			}
+
+			const grouped = new Map<string, { targetParentId: string | null; files: File[] }>();
+			for (const item of items) {
+				const targetParentId = await ensureRemoteFolderPath(
+					item.relDir,
+					rootParentId,
+					targetWsId,
+					folderCache
+				);
+				const key = targetParentId ?? '__root__';
+				let group = grouped.get(key);
+				if (!group) {
+					group = { targetParentId, files: [] };
+					grouped.set(key, group);
+				}
+				group.files.push(item.file);
+			}
+
+			if (extraDirs.length > 0 && items.length === 0) {
+				await loadNodes();
+				return;
+			}
+
+			for (const group of grouped.values()) {
+				transferManager.enqueueUploads(group.files, targetWsId, group.targetParentId, () => {
+					loadNodes();
+				});
+			}
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Erro ao criar estrutura de pastas.');
+		}
+	}
+
+	async function onExternalDrop(e: DragEvent) {
 		if (isInternalDrag(e)) return;
 		e.preventDefault();
 		externalDragOver = false;
+
+		const rawItems = e.dataTransfer?.items;
+		const entries: FileSystemEntry[] = [];
+		if (rawItems) {
+			for (let i = 0; i < rawItems.length; i++) {
+				const entry = rawItems[i].webkitGetAsEntry?.();
+				if (entry) entries.push(entry);
+			}
+		}
+
+		if (entries.length > 0) {
+			const hasDirectory = entries.some((entry) => entry.isDirectory);
+			if (hasDirectory) {
+				const collectedFiles: Array<{ file: File; relDir: string }> = [];
+				const collectedDirs = new Set<string>();
+				try {
+					for (const entry of entries) {
+						await collectDroppedEntry(entry, '', collectedFiles, collectedDirs);
+					}
+					await uploadStructuredFiles(collectedFiles, [...collectedDirs]);
+				} catch {
+					toast.error('Não foi possível ler os arquivos dentro da pasta.');
+				}
+				return;
+			}
+		}
+
 		if (e.dataTransfer?.files?.length) {
 			uploadFiles(e.dataTransfer.files);
 		}
@@ -938,6 +1096,30 @@
 		}}
 	/>
 
+	<input
+		bind:this={folderInputEl}
+		type="file"
+		webkitdirectory
+		multiple
+		tabindex="-1"
+		aria-hidden="true"
+		class="sr-only"
+		onchange={(e) => {
+			const input = e.currentTarget;
+			const files = input.files ? Array.from(input.files) : [];
+			if (files.length > 0) {
+				const structured = files.map((file) => {
+					const rel = (file.webkitRelativePath || '').split('/').filter(Boolean);
+					return { file, relDir: rel.length > 1 ? rel.slice(0, -1).join('/') : '' };
+				});
+				uploadStructuredFiles(structured);
+			}
+			setTimeout(() => {
+				input.value = '';
+			}, 0);
+		}}
+	/>
+
 	<!-- No Workspace Connected State -->
 	{#if view !== 'shared' && !activeWs}
 		<div class="flex flex-1 flex-col items-center justify-center px-4 py-12 text-center">
@@ -1006,6 +1188,15 @@
 					>
 						<Upload class="h-4 w-4 shrink-0" />
 						<span class="truncate">Upload</span>
+					</button>
+					<button
+						type="button"
+						onclick={() => folderInputEl?.click()}
+						class="inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-[#233047] bg-[#131c2e] px-3 py-2.5 text-xs font-medium text-slate-200 transition hover:border-accent-500/40 hover:bg-[#19253c] sm:flex-none sm:px-3.5 sm:text-sm"
+						title="Enviar uma pasta inteira com subpastas e arquivos"
+					>
+						<FolderOpen class="h-4 w-4 shrink-0 text-accent-400" />
+						<span class="truncate">Upload Pasta</span>
 					</button>
 					<button
 						type="button"

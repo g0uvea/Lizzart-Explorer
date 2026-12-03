@@ -60,6 +60,12 @@ export function getPool(): Pool {
 			charset: 'utf8mb4',
 			timezone: 'Z'
 		});
+		(pool as unknown as { on?: (event: string, cb: (err: unknown) => void) => void }).on?.(
+			'error',
+			(err) => {
+				console.error('[Lizzart DB Pool Error]', err);
+			}
+		);
 	}
 	return pool;
 }

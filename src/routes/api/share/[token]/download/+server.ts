@@ -1,10 +1,9 @@
 import type { RequestHandler } from './$types';
 import type { RowDataPacket } from 'mysql2/promise';
 import type fs from 'node:fs';
-import { Readable } from 'node:stream';
 import { getPool } from '$lib/server/db';
 import { verifyPassword } from '$lib/server/crypto';
-import { createFileReadStream, getFileStat } from '$lib/server/storage';
+import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
 
 type ResolvedShare =
 	| { ok: false; error: Response }
@@ -108,7 +107,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 			if (start <= end && start < fileSize) {
 				const chunkSize = end - start + 1;
 				const stream = createFileReadStream(String(row.disk_path), start, end);
-				const webStream = Readable.toWeb(stream) as ReadableStream;
+				const webStream = nodeStreamToWebStream(stream);
 				return new Response(webStream, {
 					status: 206,
 					headers: {
@@ -123,7 +122,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	}
 
 	const stream = createFileReadStream(String(row.disk_path));
-	const webStream = Readable.toWeb(stream) as ReadableStream;
+	const webStream = nodeStreamToWebStream(stream);
 
 	return new Response(webStream, {
 		status: 200,
