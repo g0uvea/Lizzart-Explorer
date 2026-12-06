@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import type { BreadcrumbItem, StorageNode } from '$lib/types';
@@ -14,7 +15,9 @@
 	import LazyThumb from '$lib/components/explorer/LazyThumb.svelte';
 	import MediaTimelineGrid from '$lib/components/explorer/MediaTimelineGrid.svelte';
 	import MediaTimelineScrubber from '$lib/components/explorer/MediaTimelineScrubber.svelte';
+	import AudioPlaylistsView from '$lib/components/explorer/AudioPlaylistsView.svelte';
 	import { buildMediaTimeline } from '$lib/components/explorer/timeline';
+	import { clearPendingThumbs } from '$lib/components/explorer/thumbQueue';
 	import {
 		Upload,
 		FolderPlus,
@@ -45,7 +48,9 @@
 		Check,
 		MoreVertical,
 		Layers,
-		Shield
+		Shield,
+		Images,
+		ListMusic
 	} from 'lucide-svelte';
 
 	let { data } = $props();
@@ -65,6 +70,7 @@
 	);
 	let hasLoadedOnce = $state(false);
 	let loadSeq = 0;
+	let loadAbortController: AbortController | null = null;
 
 	let searchQuery = $state('');
 	let debouncedSearch = $state('');
@@ -88,6 +94,8 @@
 	$effect(() => {
 		void view;
 		mediaSortOverride = null;
+		previewNode = null;
+		clearPendingThumbs();
 	});
 
 	$effect(() => {
@@ -146,6 +154,8 @@
 	let cropNode = $state<StorageNode | null>(null);
 	let shareNode = $state<StorageNode | null>(null);
 	let moveNodes = $state<StorageNode[] | null>(null);
+	let albumNodes = $state<StorageNode[] | null>(null);
+	let playlistNodes = $state<StorageNode[] | null>(null);
 
 	let showNewFolderModal = $state(false);
 	let newFolderName = $state('');
@@ -210,8 +220,15 @@
 
 	async function loadNodes() {
 		const seq = ++loadSeq;
+		if (loadAbortController) {
+			loadAbortController.abort();
+		}
+		const controller = new AbortController();
+		loadAbortController = controller;
+
 		selectedIds = new Set();
 		contextMenu = null;
+		clearPendingThumbs();
 
 		if (view !== 'shared' && !activeWsId) {
 			nodes = [];
@@ -232,7 +249,9 @@
 			params.set('sort', effectiveSortBy);
 			params.set('dir', effectiveSortDir);
 
-			const res = await fetch(`/api/files?${params.toString()}`);
+			const res = await fetch(`/api/files?${params.toString()}`, {
+				signal: controller.signal
+			});
 			const payload = await res.json();
 			if (seq !== loadSeq) return;
 			if (!res.ok) {
@@ -248,7 +267,8 @@
 				quotaStore.sync(payload.quota.used_bytes, payload.quota.quota_bytes, activeWs.name);
 				workspaceStore.updateActiveUsage(payload.quota.used_bytes, payload.quota.quota_bytes);
 			}
-		} catch {
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (seq === loadSeq) {
 				toast.error('Erro de conexão ao listar arquivos.');
 			}
@@ -268,7 +288,9 @@
 		void effectiveSortBy;
 		void effectiveSortDir;
 		void dragStore.version;
-		loadNodes();
+		untrack(() => {
+			void loadNodes();
+		});
 	});
 
 	let canWriteHere = $derived(
@@ -276,6 +298,17 @@
 			((view === 'drive' && Boolean(activeWsId)) || (view === 'shared' && Boolean(parentId))) &&
 			(currentPermission === 'owner' || currentPermission === 'editor')
 	);
+
+	function isMediaNode(node: StorageNode): boolean {
+		if (node.type !== 'file' || node.is_trashed) return false;
+		const cat = getFileCategory('file', node.mime_type, node.name);
+		return cat === 'image' || cat === 'video';
+	}
+
+	function isAudioNode(node: StorageNode): boolean {
+		if (node.type !== 'file' || node.is_trashed) return false;
+		return getFileCategory('file', node.mime_type, node.name) === 'audio';
+	}
 
 	function canCropNode(node: StorageNode): boolean {
 		if (node.type !== 'file' || node.is_trashed) return false;
@@ -1442,6 +1475,14 @@
 				<div class="flex flex-1 items-center justify-center py-14 text-xs text-slate-400">
 					Carregando...
 				</div>
+			{:else if view === 'audio' && !debouncedSearch && activeWsId}
+				<AudioPlaylistsView
+					workspaceId={activeWsId}
+					allAudios={nodes}
+					canWrite={currentPermission === 'owner' || currentPermission === 'editor'}
+					onOpenContextMenu={openContextMenu}
+					onAddNodeToPlaylist={(n) => (playlistNodes = [n])}
+				/>
 			{:else if nodes.length === 0}
 				<div class="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-[#233047] bg-[#0e1525]/50 px-4 py-14 text-center sm:py-20">
 					<div class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#131c2e] text-slate-500 sm:h-16 sm:w-16">
@@ -1513,7 +1554,7 @@
 					onToggleSelectDay={toggleSelectDay}
 				/>
 			{:else if displayMode === 'grid'}
-				<div class="grid grid-cols-2 gap-3 pb-6 sm:grid-cols-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+				<div class="lizzart-files-grid grid grid-cols-2 gap-2.5 pb-6 sm:gap-3">
 					{#each visibleNodes as node (node.id)}
 						{@const isSelected = selectedIds.has(node.id)}
 						{@const isDragging = dragStore.draggingIds.has(node.id)}
@@ -1624,13 +1665,13 @@
 								{/if}
 							</div>
 
-							<div class="flex min-w-0 flex-1 flex-col justify-between p-2.5 sm:p-3.5">
+							<div class="flex min-w-0 flex-1 flex-col justify-between p-2 sm:p-2.5">
 								<div class="flex min-w-0 items-start justify-between gap-1">
 									<div class="min-w-0 flex-1">
-										<p class="truncate text-xs font-semibold text-white sm:text-sm" title={node.name}>
+										<p class="truncate text-xs font-semibold text-white" title={node.name}>
 											{node.name}
 										</p>
-										<p class="mt-0.5 truncate text-[10px] text-slate-400 sm:text-[11px]">
+										<p class="mt-0.5 truncate text-[10px] text-slate-400">
 											{node.type === 'folder' ? 'Pasta' : formatBytes(node.size_bytes)}
 											<span class="hidden sm:inline"> • {formatDate(node.updated_at)}</span>
 										</p>
@@ -1801,6 +1842,18 @@
 					<Download class="h-4 w-4 text-accent-400 sm:h-3.5 sm:w-3.5" /> Baixar selecionados
 				</button>
 				{#if selectedNodes.every((n) => n.permission === 'owner' || n.permission === 'editor')}
+					{@const mediaSelection = selectedNodes.filter((n) => isMediaNode(n))}
+					{#if mediaSelection.length > 0 && activeWsId}
+						<button type="button" onclick={() => runMenuAction((_, m) => (albumNodes = m.filter((n) => isMediaNode(n))))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
+							<Images class="h-4 w-4 text-accent-400 sm:h-3.5 sm:w-3.5" /> Adicionar ao álbum...
+						</button>
+					{/if}
+					{@const audioSelection = selectedNodes.filter((n) => isAudioNode(n))}
+					{#if audioSelection.length > 0 && activeWsId}
+						<button type="button" onclick={() => runMenuAction((_, m) => (playlistNodes = m.filter((n) => isAudioNode(n))))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
+							<ListMusic class="h-4 w-4 text-accent-400 sm:h-3.5 sm:w-3.5" /> Adicionar à playlist...
+						</button>
+					{/if}
 					<button type="button" onclick={() => runMenuAction((_, m) => (moveNodes = m))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
 						<FolderInput class="h-4 w-4 text-slate-400 sm:h-3.5 sm:w-3.5" /> Mover selecionados
 					</button>
@@ -1854,6 +1907,16 @@
 				</button>
 
 				{#if tNode.permission === 'owner' || tNode.permission === 'editor'}
+					{#if isMediaNode(tNode) && activeWsId}
+						<button type="button" onclick={() => runMenuAction((n) => n && (albumNodes = [n]))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
+							<Images class="h-4 w-4 text-accent-400 sm:h-3.5 sm:w-3.5" /> Adicionar ao álbum...
+						</button>
+					{/if}
+					{#if isAudioNode(tNode) && activeWsId}
+						<button type="button" onclick={() => runMenuAction((n) => n && (playlistNodes = [n]))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
+							<ListMusic class="h-4 w-4 text-accent-400 sm:h-3.5 sm:w-3.5" /> Adicionar à playlist...
+						</button>
+					{/if}
 					<button type="button" onclick={() => runMenuAction((n) => n && (moveNodes = [n]))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
 						<FolderInput class="h-4 w-4 text-slate-400 sm:h-3.5 sm:w-3.5" /> Mover para...
 					</button>
@@ -1922,7 +1985,7 @@
 <style>
 	.lizzart-grid-card {
 		content-visibility: auto;
-		contain-intrinsic-size: auto 240px;
+		contain-intrinsic-size: auto 205px;
 		contain: layout style paint;
 	}
 
@@ -1932,6 +1995,9 @@
 	}
 
 	@media (min-width: 640px) {
+		.lizzart-files-grid {
+			grid-template-columns: repeat(auto-fill, minmax(152px, 168px));
+		}
 		.lizzart-timeline-scroll::-webkit-scrollbar {
 			display: none;
 		}
@@ -2042,6 +2108,26 @@
 			workspaceId={moveNodes[0]?.workspace_id || activeWsId || ''}
 			onClose={() => (moveNodes = null)}
 			onMoved={loadNodes}
+		/>
+	{/await}
+{/if}
+
+{#if albumNodes && albumNodes.length > 0}
+	{#await import('$lib/components/explorer/AddToAlbumModal.svelte') then { default: AddToAlbumModal }}
+		<AddToAlbumModal
+			nodes={albumNodes}
+			workspaceId={albumNodes[0]?.workspace_id || activeWsId || ''}
+			onClose={() => (albumNodes = null)}
+		/>
+	{/await}
+{/if}
+
+{#if playlistNodes && playlistNodes.length > 0}
+	{#await import('$lib/components/explorer/AddToPlaylistModal.svelte') then { default: AddToPlaylistModal }}
+		<AddToPlaylistModal
+			nodes={playlistNodes}
+			workspaceId={playlistNodes[0]?.workspace_id || activeWsId || ''}
+			onClose={() => (playlistNodes = null)}
 		/>
 	{/await}
 {/if}
