@@ -96,7 +96,20 @@ pub fn handleChunkWrite(ctx: *config.StorageContext, req: *http.Server.Request, 
     const offset = std.fmt.parseInt(u64, helpers.getQueryParam(query, "offset") orelse "0", 10) catch 0;
     const total = std.fmt.parseInt(u64, helpers.getQueryParam(query, "total") orelse "0", 10) catch 0;
     const max_chunk = std.fmt.parseInt(u64, helpers.getQueryParam(query, "max") orelse "", 10) catch config.DEFAULT_MAX_CHUNK_BYTES;
-    const expected_sha = helpers.getQueryParam(query, "sha256");
+
+    // Copy expected_sha BEFORE req.readerExpectContinue() because reading the body
+    // can overwrite/invalidate the HTTP head buffer that `query` points into.
+    var sha_buf: [64]u8 = undefined;
+    var expected_sha: ?[]const u8 = null;
+    if (helpers.getQueryParam(query, "sha256")) |raw_sha| {
+        if (raw_sha.len > 0 and raw_sha.len <= sha_buf.len) {
+            @memcpy(sha_buf[0..raw_sha.len], raw_sha);
+            expected_sha = sha_buf[0..raw_sha.len];
+        } else if (raw_sha.len > sha_buf.len) {
+            helpers.sendJson(req, .bad_request, "{\"ok\":false,\"error\":\"invalid_sha256\"}");
+            return;
+        }
+    }
 
     var transfer_buf: [16 * 1024]u8 = undefined;
     const reader = req.readerExpectContinue(&transfer_buf) catch {

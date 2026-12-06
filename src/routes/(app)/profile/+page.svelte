@@ -791,80 +791,12 @@
 				</div>
 			</div>
 
-			<!-- Layout Density Card -->
-			<div class="rounded-2xl border border-[#1f2d45] bg-[#131c2e] p-5 sm:p-6">
-				<div class="mb-4 border-b border-[#1f2d45] pb-3.5">
-					<h3 class="text-sm font-semibold text-white">Densidade do Layout</h3>
-					<p class="text-xs text-slate-400">
-						Escolha o tamanho dos elementos da interface de acordo com o seu monitor ou celular.
-					</p>
-				</div>
-
-				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-					<button
-						type="button"
-						onclick={() => {
-							layoutDensity = 'normal';
-							themeStore.setDensity('normal');
-						}}
-						class="flex flex-col items-start gap-3 rounded-2xl border p-5 text-left transition {layoutDensity === 'normal'
-							? 'border-accent-400 bg-accent-500/10 ring-1 ring-accent-500/30'
-							: 'border-[#1f2d45] bg-[#0e1525] hover:border-[#2e4060]'}"
-					>
-						<div class="flex w-full items-center justify-between">
-							<div class="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-500/15 text-accent-400">
-								<LayoutGrid class="h-5 w-5" />
-							</div>
-							{#if layoutDensity === 'normal'}
-								<span class="rounded-full bg-accent-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-									Selecionado
-								</span>
-							{/if}
-						</div>
-						<div>
-							<p class="text-sm font-bold text-white">Normal</p>
-							<p class="mt-1 text-xs text-slate-400">
-								Tamanho padrão espaçoso e confortável para telas médias e grandes.
-							</p>
-						</div>
-					</button>
-
-					<button
-						type="button"
-						onclick={() => {
-							layoutDensity = 'compact';
-							themeStore.setDensity('compact');
-						}}
-						class="flex flex-col items-start gap-3 rounded-2xl border p-5 text-left transition {layoutDensity === 'compact'
-							? 'border-accent-400 bg-accent-500/10 ring-1 ring-accent-500/30'
-							: 'border-[#1f2d45] bg-[#0e1525] hover:border-[#2e4060]'}"
-					>
-						<div class="flex w-full items-center justify-between">
-							<div class="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-500/15 text-accent-400">
-								<Minimize2 class="h-5 w-5" />
-							</div>
-							{#if layoutDensity === 'compact'}
-								<span class="rounded-full bg-accent-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-									Selecionado
-								</span>
-							{/if}
-						</div>
-						<div>
-							<p class="text-sm font-bold text-white">Compacto</p>
-							<p class="mt-1 text-xs text-slate-400">
-								Reduz proporcionalmente cards, fontes e espaçamentos para exibir mais arquivos em telas menores.
-							</p>
-						</div>
-					</button>
-				</div>
-			</div>
-
 			<!-- Explorer Default Preferences (synced across devices) -->
 			<div class="rounded-2xl border border-[#1f2d45] bg-[#131c2e] p-5 sm:p-6">
 				<div class="mb-4 border-b border-[#1f2d45] pb-3.5">
 					<h3 class="text-sm font-semibold text-white">Preferências do Explorador (Sincronizadas na Conta)</h3>
 					<p class="text-xs text-slate-400">
-						Todas as escolhas de aparência, cor, densidade e visualização ficam salvas no seu perfil para você ter a mesma interface em qualquer dispositivo.
+						Todas as escolhas de aparência, cor e visualização ficam salvas no seu perfil para você ter a mesma interface em qualquer dispositivo.
 					</p>
 				</div>
 

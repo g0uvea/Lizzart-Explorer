@@ -59,7 +59,20 @@
 		});
 	});
 
+	let rightSidebarUserToggled = false;
+	let lastSyncedUserId: string | null = null;
+
+	function persistProfilePref(patch: Record<string, unknown>) {
+		if (typeof fetch === 'undefined') return;
+		fetch('/api/auth/profile', {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(patch)
+		}).catch(() => {});
+	}
+
 	function toggleRightSidebar(next?: boolean) {
+		rightSidebarUserToggled = true;
 		rightOpen = next !== undefined ? next : !rightOpen;
 		try {
 			if (typeof localStorage !== 'undefined') {
@@ -68,6 +81,7 @@
 		} catch {
 			// ignore storage errors
 		}
+		persistProfilePref({ right_sidebar_open: rightOpen });
 	}
 
 	// Hydrate theme, i18n, and active workspace synchronously for SSR and first paint
@@ -77,10 +91,21 @@
 		const urlWs = $page.url.searchParams.get('ws');
 		untrack(() => {
 			if (u) {
+				if (lastSyncedUserId !== u.id) {
+					lastSyncedUserId = u.id;
+					rightSidebarUserToggled = false;
+				}
 				themeStore.init(u.accent_color, u.layout_density);
 				i18n.init(u.language, u.country);
+				if (
+					!rightSidebarUserToggled &&
+					u.right_sidebar_open !== null &&
+					u.right_sidebar_open !== undefined
+				) {
+					rightOpen = u.right_sidebar_open;
+				}
 			}
-			workspaceStore.sync(wsList, urlWs);
+			workspaceStore.sync(wsList, urlWs, u?.last_workspace_id ?? null, u?.id ?? null);
 		});
 	}
 
@@ -132,6 +157,7 @@
 
 	function selectWorkspace(wsId: string) {
 		workspaceStore.setActive(wsId);
+		persistProfilePref({ last_workspace_id: wsId });
 		wsDropdownOpen = false;
 		mobileOpen = false;
 		if (currentPath === '/') {
@@ -216,11 +242,20 @@
 
 	async function logout() {
 		await fetch('/api/auth/logout', { method: 'POST' });
+		workspaceStore.setActive(null);
+		lastSyncedUserId = null;
 		toast.info('Você saiu da sua conta.');
 		await invalidateAll();
 		await goto('/login');
 	}
 </script>
+
+<svelte:window
+	onclick={() => (wsDropdownOpen = false)}
+	onkeydown={(e) => {
+		if (e.key === 'Escape') wsDropdownOpen = false;
+	}}
+/>
 
 <div class="flex h-dvh w-full overflow-hidden bg-[#0b101b] text-slate-100">
 	{#if mobileOpen}
@@ -247,7 +282,12 @@
 				{#if activeWs}
 					<button
 						type="button"
-						onclick={() => (wsDropdownOpen = !wsDropdownOpen)}
+						onclick={(e) => {
+							e.stopPropagation();
+							wsDropdownOpen = !wsDropdownOpen;
+						}}
+						aria-expanded={wsDropdownOpen}
+						aria-haspopup="menu"
 						class="flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-xl border border-[#1f2d45] bg-[#131c2e] px-3 py-2.5 text-left transition hover:border-accent-500/40"
 					>
 						<div class="flex min-w-0 items-center gap-3">
@@ -307,7 +347,13 @@
 			</div>
 
 			{#if activeWs && wsDropdownOpen}
-				<div class="absolute inset-x-3 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#2a3b58] bg-[#111929] p-1.5 shadow-2xl">
+				<div
+					role="menu"
+					tabindex="-1"
+					onclick={(e) => e.stopPropagation()}
+					onkeydown={(e) => e.stopPropagation()}
+					class="absolute inset-x-3 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#2a3b58] bg-[#111929] p-1.5 shadow-2xl"
+				>
 					<p class="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
 						{i18n.t('nav.your_workspaces')} ({workspaceStore.workspaces.length})
 					</p>

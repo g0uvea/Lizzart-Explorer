@@ -74,6 +74,11 @@ export function mapUserRow(row: RowDataPacket): SafeUser {
 		totp_enabled: Boolean(row.totp_enabled),
 		language: normalizeAppLanguage(row.language),
 		country: normalizeCountryCode(row.country),
+		last_workspace_id: row.last_workspace_id ? String(row.last_workspace_id) : null,
+		right_sidebar_open:
+			row.right_sidebar_open === null || row.right_sidebar_open === undefined
+				? null
+				: Boolean(row.right_sidebar_open),
 		created_at:
 			row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at)
 	};
@@ -82,7 +87,8 @@ export function mapUserRow(row: RowDataPacket): SafeUser {
 const USER_SELECT_COLS = `
 	u.id, u.username, u.first_name, u.last_name, u.role,
 	u.is_active, u.avatar_color, u.avatar_path, u.accent_color, u.layout_density,
-	u.default_view_mode, u.default_sort_by, u.default_sort_dir, u.language, u.country, u.totp_enabled, u.created_at
+	u.default_view_mode, u.default_sort_by, u.default_sort_dir, u.language, u.country,
+	u.last_workspace_id, u.right_sidebar_open, u.totp_enabled, u.created_at
 `;
 
 export function invalidateUserAuthCache(userId: string): void {

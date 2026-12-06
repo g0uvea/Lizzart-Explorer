@@ -5,13 +5,25 @@ const STORAGE_KEY = 'lizzart_active_workspace_id';
 class WorkspaceStore {
 	workspaces = $state<WorkspaceSummary[]>([]);
 	activeId = $state<string | null>(null);
+	private currentUserId: string | null = null;
 
 	get active(): WorkspaceSummary | null {
 		if (!this.activeId) return this.workspaces[0] ?? null;
 		return this.workspaces.find((w) => w.id === this.activeId) ?? this.workspaces[0] ?? null;
 	}
 
-	sync(list: WorkspaceSummary[], preferredId?: string | null) {
+	sync(
+		list: WorkspaceSummary[],
+		preferredId?: string | null,
+		serverSavedId?: string | null,
+		userId?: string | null
+	) {
+		const userChanged = Boolean(userId && this.currentUserId && this.currentUserId !== userId);
+		if (userId) this.currentUserId = userId;
+		if (userChanged) {
+			this.activeId = null;
+		}
+
 		this.workspaces = list;
 		if (list.length === 0) {
 			this.activeId = null;
@@ -27,6 +39,11 @@ class WorkspaceStore {
 			return;
 		}
 
+		if (serverSavedId && list.some((w) => w.id === serverSavedId)) {
+			this.setActive(serverSavedId);
+			return;
+		}
+
 		let saved: string | null = null;
 		try {
 			saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
@@ -35,9 +52,9 @@ class WorkspaceStore {
 		}
 
 		if (saved && list.some((w) => w.id === saved)) {
-			this.activeId = saved;
+			this.setActive(saved);
 		} else {
-			this.activeId = list[0].id;
+			this.setActive(list[0].id);
 		}
 	}
 
