@@ -80,7 +80,6 @@
 		backup_retention_count: 10,
 		default_language: 'en',
 		default_country: 'US',
-		plugin_mc_servers: true,
 		plugin_notes: true
 	});
 

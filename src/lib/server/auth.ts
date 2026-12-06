@@ -410,7 +410,6 @@ export async function getSystemSettings(): Promise<SystemSettings> {
 		backup_retention_count: Math.max(1, Math.min(100, Number(map.get('backup_retention_count') ?? 10) || 10)),
 		default_language: normalizeAppLanguage(map.get('default_language') ?? 'en'),
 		default_country: normalizeCountryCode(map.get('default_country') ?? 'US'),
-		plugin_mc_servers: (map.get('plugin_mc_servers') ?? '1') !== '0',
 		plugin_notes: (map.get('plugin_notes') ?? '1') !== '0'
 	};
 

@@ -17,7 +17,6 @@
 		Users,
 		Trash2,
 		Shield,
-		Server,
 		LogOut,
 		Menu,
 		X,
@@ -30,6 +29,7 @@
 		Puzzle,
 		FileText,
 		Image,
+		Images,
 		Film,
 		Music,
 		PanelRightClose,
@@ -128,9 +128,7 @@
 	let currentView = $derived($page.url.searchParams.get('view') || 'drive');
 	let activeWs = $derived(workspaceStore.active);
 	let hasRightPanel = $derived(
-		data.plugins?.notes !== false ||
-			data.plugins?.mc_servers !== false ||
-			data.user.role === 'admin'
+		data.plugins?.notes !== false || data.user.role === 'admin'
 	);
 
 	let quotaBarPercent = $derived.by(() => {
@@ -169,6 +167,8 @@
 			goto(`/?${params.toString()}`);
 		} else if (currentPath.startsWith('/notes')) {
 			goto(`/notes?ws=${encodeURIComponent(wsId)}`);
+		} else if (currentPath.startsWith('/albums')) {
+			goto(`/albums?ws=${encodeURIComponent(wsId)}`);
 		} else {
 			goto(`/?ws=${encodeURIComponent(wsId)}`);
 		}
@@ -445,6 +445,16 @@
 					<Music class="h-4 w-4 shrink-0 {isNavActive('/', 'audio') ? 'text-accent-400' : ''}" />
 					<span class="truncate">{i18n.t('nav.audio')}</span>
 				</a>
+				<a
+					href={activeWs ? `/albums?ws=${encodeURIComponent(activeWs.id)}` : '/albums'}
+					onclick={() => (mobileOpen = false)}
+					class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/albums')
+						? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+						: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+				>
+					<Images class="h-4 w-4 shrink-0 {isNavActive('/albums') ? 'text-accent-400' : ''}" />
+					<span class="truncate">{i18n.t('nav.albums')}</span>
+				</a>
 			</div>
 
 			<div class="my-3 border-t border-[#1a253a]"></div>
@@ -690,56 +700,35 @@
 				</div>
 
 				<nav class="flex-1 overflow-y-auto px-3 py-3">
-					{#if data.plugins?.notes !== false || (data.user.role === 'admin' && data.plugins?.mc_servers !== false)}
+					{#if data.plugins?.notes !== false}
 						<div>
 							<p class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
 								{i18n.t('nav.apps_section')}
 							</p>
 							<div class="space-y-1">
-								{#if data.plugins?.notes !== false}
-									<a
-										href={activeWs ? `/notes?ws=${encodeURIComponent(activeWs.id)}` : '/notes'}
-										onclick={() => {
-											if (typeof window !== 'undefined' && window.innerWidth < 1024) toggleRightSidebar(false);
-										}}
-										class="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/notes')
-											? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-											: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-									>
-										<span class="flex min-w-0 items-center gap-3">
-											<FileText class="h-4 w-4 shrink-0 {isNavActive('/notes') ? 'text-accent-400' : ''}" />
-											<span class="truncate">{i18n.t('nav.notes')}</span>
-										</span>
-										<span class="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-											.md
-										</span>
-									</a>
-								{/if}
-								{#if data.user.role === 'admin' && data.plugins?.mc_servers !== false}
-									<a
-										href="/minecraft"
-										onclick={() => {
-											if (typeof window !== 'undefined' && window.innerWidth < 1024) toggleRightSidebar(false);
-										}}
-										class="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/minecraft')
-											? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
-											: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
-									>
-										<span class="flex min-w-0 items-center gap-3">
-											<Server class="h-4 w-4 shrink-0 {isNavActive('/minecraft') ? 'text-accent-400' : ''}" />
-											<span class="truncate">{i18n.t('nav.mc_servers')}</span>
-										</span>
-										<span class="shrink-0 rounded-md bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent-300">
-											UI
-										</span>
-									</a>
-								{/if}
+								<a
+									href={activeWs ? `/notes?ws=${encodeURIComponent(activeWs.id)}` : '/notes'}
+									onclick={() => {
+										if (typeof window !== 'undefined' && window.innerWidth < 1024) toggleRightSidebar(false);
+									}}
+									class="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition {isNavActive('/notes')
+										? 'bg-[#19253c] text-white shadow-xs ring-1 ring-accent-500/40'
+										: 'text-slate-400 hover:bg-[#141e33] hover:text-slate-200'}"
+								>
+									<span class="flex min-w-0 items-center gap-3">
+										<FileText class="h-4 w-4 shrink-0 {isNavActive('/notes') ? 'text-accent-400' : ''}" />
+										<span class="truncate">{i18n.t('nav.notes')}</span>
+									</span>
+									<span class="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+										.md
+									</span>
+								</a>
 							</div>
 						</div>
 					{/if}
 
 					{#if data.user.role === 'admin'}
-						{#if data.plugins?.notes !== false || data.plugins?.mc_servers !== false}
+						{#if data.plugins?.notes !== false}
 							<div class="my-3 border-t border-[#1a253a]"></div>
 						{/if}
 						<div>

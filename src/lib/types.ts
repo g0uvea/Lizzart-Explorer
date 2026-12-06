@@ -113,6 +113,35 @@ export interface BreadcrumbItem {
 	name: string;
 }
 
+export interface MemoryAlbumSummary {
+	id: string;
+	workspace_id: string;
+	created_by: string | null;
+	created_by_name?: string;
+	name: string;
+	description: string | null;
+	cover_node_id: string | null;
+	cover_updated_at: string | null;
+	item_count: number;
+	photo_count: number;
+	video_count: number;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface AudioPlaylistSummary {
+	id: string;
+	workspace_id: string;
+	created_by: string | null;
+	created_by_name?: string;
+	name: string;
+	description: string | null;
+	track_count: number;
+	total_size_bytes: number;
+	created_at: string;
+	updated_at: string;
+}
+
 export interface NodePermissionRecord {
 	id: string;
 	node_id: string;
@@ -158,12 +187,10 @@ export interface SystemSettings {
 	backup_retention_count: number;
 	default_language: AppLanguage;
 	default_country: string;
-	plugin_mc_servers: boolean;
 	plugin_notes: boolean;
 }
 
 export interface PluginState {
-	mc_servers: boolean;
 	notes: boolean;
 }
 

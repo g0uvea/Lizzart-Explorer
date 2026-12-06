@@ -17,7 +17,6 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		workspaces,
 		perf: getClientPerformanceConfig(),
 		plugins: {
-			mc_servers: sys.plugin_mc_servers,
 			notes: sys.plugin_notes
 		}
 	};

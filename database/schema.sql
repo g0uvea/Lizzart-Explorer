@@ -1,6 +1,6 @@
 -- Lizzart Explorer - MariaDB Schema v3
 -- Workspaces desacopladas de usuários (cotas por workspace), segurança EdDSA JWT + Refresh Reuse Detection + AES-256-GCM,
--- perfis de desempenho dinâmicos, backups do banco de dados, uploads retomáveis 8-20MB e casca Minecraft
+-- perfis de desempenho dinâmicos, backups do banco de dados e uploads retomáveis 8-20MB
 
 CREATE DATABASE IF NOT EXISTS `lizzart_explorer`
   CHARACTER SET utf8mb4
@@ -129,6 +129,63 @@ CREATE TABLE IF NOT EXISTS `user_starred_nodes` (
   CONSTRAINT `fk_user_starred_node` FOREIGN KEY (`node_id`) REFERENCES `storage_nodes` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `memory_albums` (
+  `id` CHAR(36) NOT NULL,
+  `workspace_id` CHAR(36) NOT NULL,
+  `created_by` CHAR(36) NULL,
+  `name` VARCHAR(160) NOT NULL,
+  `description` VARCHAR(500) NULL,
+  `cover_node_id` CHAR(36) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_albums_ws_updated` (`workspace_id`, `updated_at`),
+  CONSTRAINT `fk_albums_workspace` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_albums_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_albums_cover` FOREIGN KEY (`cover_node_id`) REFERENCES `storage_nodes` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `memory_album_items` (
+  `album_id` CHAR(36) NOT NULL,
+  `node_id` CHAR(36) NOT NULL,
+  `added_by` CHAR(36) NULL,
+  `added_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`album_id`, `node_id`),
+  KEY `idx_album_items_node` (`node_id`),
+  KEY `idx_album_items_added` (`album_id`, `added_at`),
+  CONSTRAINT `fk_album_items_album` FOREIGN KEY (`album_id`) REFERENCES `memory_albums` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_album_items_node` FOREIGN KEY (`node_id`) REFERENCES `storage_nodes` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_album_items_added_by` FOREIGN KEY (`added_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `audio_playlists` (
+  `id` CHAR(36) NOT NULL,
+  `workspace_id` CHAR(36) NOT NULL,
+  `created_by` CHAR(36) NULL,
+  `name` VARCHAR(160) NOT NULL,
+  `description` VARCHAR(500) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_playlists_ws_updated` (`workspace_id`, `updated_at`),
+  CONSTRAINT `fk_playlists_workspace` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_playlists_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `audio_playlist_items` (
+  `playlist_id` CHAR(36) NOT NULL,
+  `node_id` CHAR(36) NOT NULL,
+  `position` INT NOT NULL DEFAULT 0,
+  `added_by` CHAR(36) NULL,
+  `added_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`playlist_id`, `node_id`),
+  KEY `idx_playlist_items_node` (`node_id`),
+  KEY `idx_playlist_items_pos` (`playlist_id`, `position`, `added_at`),
+  CONSTRAINT `fk_playlist_items_playlist` FOREIGN KEY (`playlist_id`) REFERENCES `audio_playlists` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_playlist_items_node` FOREIGN KEY (`node_id`) REFERENCES `storage_nodes` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_playlist_items_added_by` FOREIGN KEY (`added_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `upload_sessions` (
   `id` CHAR(36) NOT NULL,
   `workspace_id` CHAR(36) NOT NULL,
@@ -217,26 +274,4 @@ CREATE TABLE IF NOT EXISTS `system_settings` (
   `setting_value` TEXT NOT NULL,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`setting_key`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `mc_servers` (
-  `id` CHAR(36) NOT NULL,
-  `name` VARCHAR(120) NOT NULL,
-  `description` VARCHAR(255) NULL,
-  `version` VARCHAR(32) NOT NULL DEFAULT '1.21.4',
-  `edition_label` VARCHAR(32) NOT NULL DEFAULT 'Interface Casca',
-  `host_port` INT NOT NULL DEFAULT 25565,
-  `max_players` INT NOT NULL DEFAULT 20,
-  `allocated_ram_mb` INT NOT NULL DEFAULT 4096,
-  `motd` VARCHAR(255) NOT NULL DEFAULT 'Bem-vindo ao Lizzart Craft!',
-  `gamemode` VARCHAR(32) NOT NULL DEFAULT 'survival',
-  `difficulty` VARCHAR(32) NOT NULL DEFAULT 'normal',
-  `pvp` TINYINT(1) NOT NULL DEFAULT 1,
-  `online_mode` TINYINT(1) NOT NULL DEFAULT 1,
-  `whitelist` TINYINT(1) NOT NULL DEFAULT 0,
-  `status` ENUM('offline', 'online', 'starting', 'stopping') NOT NULL DEFAULT 'offline',
-  `created_by` CHAR(36) NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  CONSTRAINT `fk_mc_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
