@@ -118,6 +118,17 @@ CREATE TABLE IF NOT EXISTS `storage_nodes` (
   CONSTRAINT `fk_nodes_parent` FOREIGN KEY (`parent_id`) REFERENCES `storage_nodes` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `user_starred_nodes` (
+  `user_id` CHAR(36) NOT NULL,
+  `node_id` CHAR(36) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`, `node_id`),
+  KEY `idx_user_starred_node` (`node_id`),
+  KEY `idx_user_starred_user_created` (`user_id`, `created_at`),
+  CONSTRAINT `fk_user_starred_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_user_starred_node` FOREIGN KEY (`node_id`) REFERENCES `storage_nodes` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `upload_sessions` (
   `id` CHAR(36) NOT NULL,
   `workspace_id` CHAR(36) NOT NULL,
