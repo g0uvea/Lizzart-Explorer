@@ -15,6 +15,12 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 		return json({ error: 'Item não encontrado ou sem permissão.' }, { status: 404 });
 	}
 
+	const db = getPool();
+	const [starRows] = await db.query<RowDataPacket[]>(
+		'SELECT 1 FROM user_starred_nodes WHERE user_id = ? AND node_id = ? LIMIT 1',
+		[locals.user.id, node.id]
+	);
+
 	return json({
 		node: {
 			id: node.id,
@@ -26,7 +32,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 			mime_type: node.mime_type,
 			size_bytes: Number(node.size_bytes),
 			sha256: node.sha256,
-			is_starred: Boolean(node.is_starred),
+			is_starred: starRows.length > 0,
 			is_trashed: Boolean(node.is_trashed),
 			trashed_at: node.trashed_at,
 			created_at: node.created_at,
@@ -50,15 +56,19 @@ export const PATCH: RequestHandler = async ({ locals, params, request, getClient
 	const db = getPool();
 	const ip = getClientAddress();
 
-	// Star/unstar (manager or editor)
+	// Per-user star/unstar (independent per member; any user with access can star for themselves)
 	if (typeof body.is_starred === 'boolean') {
-		if (permission !== 'owner' && permission !== 'editor') {
-			return json({ error: 'Sem permissão para favoritar este item.' }, { status: 403 });
+		if (body.is_starred) {
+			await db.query(
+				'INSERT IGNORE INTO user_starred_nodes (user_id, node_id) VALUES (?, ?)',
+				[locals.user.id, node.id]
+			);
+		} else {
+			await db.query(
+				'DELETE FROM user_starred_nodes WHERE user_id = ? AND node_id = ?',
+				[locals.user.id, node.id]
+			);
 		}
-		await db.query('UPDATE storage_nodes SET is_starred = ? WHERE id = ?', [
-			body.is_starred ? 1 : 0,
-			node.id
-		]);
 	}
 
 	// Restore from trash (manager or editor)

@@ -1602,7 +1602,7 @@
 									</div>
 								{/if}
 
-								{#if !node.is_trashed && (node.permission === 'owner' || node.permission === 'editor')}
+								{#if !node.is_trashed}
 									<button
 										type="button"
 										onclick={(e) => {
@@ -1848,11 +1848,12 @@
 					</button>
 				{/if}
 
+				<button type="button" onclick={() => runMenuAction((n) => n && toggleStar(n))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
+					<Star class="h-4 w-4 sm:h-3.5 sm:w-3.5 {tNode.is_starred ? 'fill-amber-400 text-amber-400' : 'text-slate-400'}" />
+					{tNode.is_starred ? 'Remover dos favoritos' : 'Favoritar'}
+				</button>
+
 				{#if tNode.permission === 'owner' || tNode.permission === 'editor'}
-					<button type="button" onclick={() => runMenuAction((n) => n && toggleStar(n))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
-						<Star class="h-4 w-4 sm:h-3.5 sm:w-3.5 {tNode.is_starred ? 'fill-amber-400 text-amber-400' : 'text-slate-400'}" />
-						{tNode.is_starred ? 'Remover dos favoritos' : 'Favoritar'}
-					</button>
 					<button type="button" onclick={() => runMenuAction((n) => n && (moveNodes = [n]))} class="flex w-full items-center gap-3 px-4 py-3 text-left text-slate-200 hover:bg-accent-500/20 hover:text-white sm:gap-2.5 sm:px-3 sm:py-2">
 						<FolderInput class="h-4 w-4 text-slate-400 sm:h-3.5 sm:w-3.5" /> Mover para...
 					</button>

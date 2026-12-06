@@ -25,7 +25,7 @@ function mapNode(row: RowDataPacket, permission: 'owner' | 'editor' | 'viewer' =
 		mime_type: row.mime_type ? String(row.mime_type) : null,
 		size_bytes: Number(row.size_bytes ?? 0),
 		sha256: row.sha256 ? String(row.sha256) : null,
-		is_starred: Boolean(row.is_starred),
+		is_starred: Boolean(row.user_is_starred),
 		is_trashed: Boolean(row.is_trashed),
 		trashed_at: row.trashed_at
 			? row.trashed_at instanceof Date
@@ -62,7 +62,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			? `ORDER BY (n.type = 'folder') DESC, n.updated_at ${sortDir}, n.created_at ${sortDir}, n.name ASC`
 			: `ORDER BY (n.type = 'folder') DESC, ${orderColumn} ${sortDir}`;
 
-	const creatorSelect = `CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')) AS created_by_name, u.username AS created_by_username, w.name AS workspace_name`;
+	const creatorSelect = `CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')) AS created_by_name, u.username AS created_by_username, w.name AS workspace_name, (usn.node_id IS NOT NULL) AS user_is_starred`;
+	const starredJoin = `LEFT JOIN user_starred_nodes usn ON usn.node_id = n.id AND usn.user_id = ?`;
 
 	let nodes: StorageNode[] = [];
 	const breadcrumbs: BreadcrumbItem[] = [];
@@ -77,10 +78,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 				 INNER JOIN storage_nodes n ON n.id = np.node_id
 				 INNER JOIN workspaces w ON w.id = n.workspace_id
 				 LEFT JOIN users u ON u.id = n.created_by
+				 ${starredJoin}
 				 WHERE np.user_id = ? AND n.is_trashed = 0 AND n.is_note = 0 AND w.is_active = 1
 				 ${orderClause}
 				 LIMIT ?`,
-				[user.id, listLimit]
+				[user.id, user.id, listLimit]
 			);
 			nodes = rows.map((r) => mapNode(r, r.granted_perm === 'editor' ? 'editor' : 'viewer'));
 			breadcrumbs.push({ id: null, name: 'Compartilhados comigo' });
@@ -101,10 +103,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			 FROM storage_nodes n
 			 INNER JOIN workspaces w ON w.id = n.workspace_id
 			 LEFT JOIN users u ON u.id = n.created_by
+			 ${starredJoin}
 			 WHERE n.parent_id = ? AND n.is_trashed = 0 AND n.is_note = 0
 			 ${orderClause}
 			 LIMIT ?`,
-			[parentId, listLimit]
+			[user.id, parentId, listLimit]
 		);
 		nodes = rows.map((r) => mapNode(r, permission));
 
@@ -155,10 +158,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			 FROM storage_nodes n
 			 INNER JOIN workspaces w ON w.id = n.workspace_id
 			 LEFT JOIN users u ON u.id = n.created_by
+			 ${starredJoin}
 			 WHERE n.workspace_id = ? AND n.is_trashed = 0 AND n.is_note = 0 AND n.name LIKE ?
 			 ${orderClause}
 			 LIMIT ?`,
-			[ws.id, like, Math.min(200, listLimit)]
+			[user.id, ws.id, like, Math.min(200, listLimit)]
 		);
 		nodes = rows.map((r) => mapNode(r, wsPerm));
 		breadcrumbs.push({ id: null, name: `Busca em ${ws.name}: "${search}"` });
@@ -188,10 +192,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			 FROM storage_nodes n
 			 INNER JOIN workspaces w ON w.id = n.workspace_id
 			 LEFT JOIN users u ON u.id = n.created_by
+			 ${starredJoin}
 			 WHERE n.workspace_id = ? AND n.type = 'file' AND n.is_trashed = 0 AND n.is_note = 0 AND ${cfg.condition}
 			 ${orderClause}
 			 LIMIT ?`,
-			[ws.id, listLimit]
+			[user.id, ws.id, listLimit]
 		);
 		nodes = rows.map((r) => mapNode(r, wsPerm));
 		breadcrumbs.push({ id: null, name: cfg.label });
@@ -204,12 +209,13 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 				(SELECT COUNT(*) FROM node_permissions np WHERE np.node_id = n.id) AS share_count,
 				(SELECT COUNT(*) FROM share_links sl WHERE sl.node_id = n.id AND sl.is_active = 1) AS link_count
 			 FROM storage_nodes n
+			 INNER JOIN user_starred_nodes usn ON usn.node_id = n.id AND usn.user_id = ?
 			 INNER JOIN workspaces w ON w.id = n.workspace_id
 			 LEFT JOIN users u ON u.id = n.created_by
-			 WHERE n.workspace_id = ? AND n.is_starred = 1 AND n.is_trashed = 0 AND n.is_note = 0
+			 WHERE n.workspace_id = ? AND n.is_trashed = 0 AND n.is_note = 0
 			 ${orderClause}
 			 LIMIT ?`,
-			[ws.id, listLimit]
+			[user.id, ws.id, listLimit]
 		);
 		nodes = rows.map((r) => mapNode(r, wsPerm));
 		breadcrumbs.push({ id: null, name: 'Favoritos' });
@@ -224,10 +230,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			 FROM storage_nodes n
 			 INNER JOIN workspaces w ON w.id = n.workspace_id
 			 LEFT JOIN users u ON u.id = n.created_by
+			 ${starredJoin}
 			 WHERE n.workspace_id = ? AND n.type = 'file' AND n.is_trashed = 0 AND n.is_note = 0
 			 ORDER BY n.updated_at DESC
 			 LIMIT 60`,
-			[ws.id]
+			[user.id, ws.id]
 		);
 		nodes = rows.map((r) => mapNode(r, wsPerm));
 		breadcrumbs.push({ id: null, name: 'Recentes' });
@@ -240,10 +247,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			 FROM storage_nodes n
 			 INNER JOIN workspaces w ON w.id = n.workspace_id
 			 LEFT JOIN users u ON u.id = n.created_by
+			 ${starredJoin}
 			 WHERE n.workspace_id = ? AND n.is_trashed = 1 AND n.is_note = 0
 			 ORDER BY n.trashed_at DESC
 			 LIMIT ?`,
-			[ws.id, listLimit]
+			[user.id, ws.id, listLimit]
 		);
 		nodes = rows.map((r) => mapNode(r, wsPerm));
 		breadcrumbs.push({ id: null, name: 'Lixeira' });
@@ -270,10 +278,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			 FROM storage_nodes n
 			 INNER JOIN workspaces w ON w.id = n.workspace_id
 			 LEFT JOIN users u ON u.id = n.created_by
+			 ${starredJoin}
 			 WHERE n.workspace_id = ? AND n.parent_id = ? AND n.is_trashed = 0 AND n.is_note = 0
 			 ${orderClause}
 			 LIMIT ?`,
-			[ws.id, parentId, listLimit]
+			[user.id, ws.id, parentId, listLimit]
 		);
 		nodes = rows.map((r) => mapNode(r, permission));
 
@@ -302,10 +311,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		 FROM storage_nodes n
 		 INNER JOIN workspaces w ON w.id = n.workspace_id
 		 LEFT JOIN users u ON u.id = n.created_by
+		 ${starredJoin}
 		 WHERE n.workspace_id = ? AND n.parent_id IS NULL AND n.is_trashed = 0 AND n.is_note = 0
 		 ${orderClause}
 		 LIMIT ?`,
-		[ws.id, listLimit]
+		[user.id, ws.id, listLimit]
 	);
 	nodes = rows.map((r) => mapNode(r, wsPerm));
 	breadcrumbs.push({ id: null, name: ws.name });

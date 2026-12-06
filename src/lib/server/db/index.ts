@@ -396,6 +396,39 @@ async function initializeDatabase(): Promise<void> {
 		await safeAlter(db, 'ALTER TABLE storage_nodes ADD KEY idx_nodes_ws_note (workspace_id, created_by, is_note, is_trashed)');
 	}
 
+	// 4b. Per-user Starred Nodes (independent favorites per user within each workspace)
+	const [starredTableRows] = await db.query<RowDataPacket[]>(
+		`SELECT 1 FROM INFORMATION_SCHEMA.TABLES
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_starred_nodes'
+		 LIMIT 1`
+	);
+	const hadStarredTable = starredTableRows.length > 0;
+
+	await db.query(`
+		CREATE TABLE IF NOT EXISTS user_starred_nodes (
+			user_id CHAR(36) NOT NULL,
+			node_id CHAR(36) NOT NULL,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (user_id, node_id),
+			KEY idx_user_starred_node (node_id),
+			KEY idx_user_starred_user_created (user_id, created_at),
+			CONSTRAINT fk_user_starred_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+			CONSTRAINT fk_user_starred_node FOREIGN KEY (node_id) REFERENCES storage_nodes (id) ON DELETE CASCADE
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+	`);
+
+	// One-time migration: preserve legacy global stars for each item's creator only
+	if (!hadStarredTable) {
+		await db
+			.query(
+				`INSERT IGNORE INTO user_starred_nodes (user_id, node_id)
+				 SELECT created_by, id
+				 FROM storage_nodes
+				 WHERE is_starred = 1 AND is_note = 0 AND created_by IS NOT NULL`
+			)
+			.catch(() => {});
+	}
+
 	// 5. Upload Sessions (resumable chunks scoped to workspace)
 	await db.query(`
 		CREATE TABLE IF NOT EXISTS upload_sessions (

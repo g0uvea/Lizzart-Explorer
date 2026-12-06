@@ -181,7 +181,7 @@
 						{/if}
 
 						<!-- Top-right Star Button -->
-						{#if !node.is_trashed && (node.permission === 'owner' || node.permission === 'editor')}
+						{#if !node.is_trashed}
 							<button
 								type="button"
 								onclick={(e) => {
