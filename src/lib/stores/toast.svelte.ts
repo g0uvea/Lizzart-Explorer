@@ -7,33 +7,19 @@ export interface ToastItem {
 class ToastStore {
 	items = $state<ToastItem[]>([]);
 
-	push(message: string, type: ToastItem['type'] = 'info', duration = 3800) {
-		const id = Math.random().toString(36).slice(2);
-		this.items = [...this.items, { id, type, message }];
-		setTimeout(() => {
-			this.dismiss(id);
-		}, duration);
+	push(_message: string, _type: ToastItem['type'] = 'info', _duration = 3800) {
+		// Toast notifications disabled globally.
 	}
 
-	success(message: string) {
-		this.push(message, 'success');
-	}
+	success(_message: string) {}
 
-	error(message: string) {
-		this.push(message, 'error', 5000);
-	}
+	error(_message: string) {}
 
-	info(message: string) {
-		this.push(message, 'info');
-	}
+	info(_message: string) {}
 
-	warning(message: string) {
-		this.push(message, 'warning', 4500);
-	}
+	warning(_message: string) {}
 
-	dismiss(id: string) {
-		this.items = this.items.filter((t) => t.id !== id);
-	}
+	dismiss(_id: string) {}
 }
 
 export const toast = new ToastStore();
