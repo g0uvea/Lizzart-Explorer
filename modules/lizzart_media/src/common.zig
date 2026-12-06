@@ -7,6 +7,7 @@ pub const MediaContext = struct {
     gpa: std.mem.Allocator,
     ffmpeg_bin: []const u8,
     ffprobe_bin: []const u8,
+    heif_convert_bin: []const u8,
     max_workers: usize,
     sem: Io.Semaphore,
     inflight_mutex: Io.Mutex = .init,
@@ -18,6 +19,7 @@ pub const MediaContext = struct {
         gpa: std.mem.Allocator,
         ffmpeg_bin: []const u8,
         ffprobe_bin: []const u8,
+        heif_convert_bin: []const u8,
         max_workers: usize,
     ) MediaContext {
         const workers = if (max_workers == 0) 1 else max_workers;
@@ -26,6 +28,7 @@ pub const MediaContext = struct {
             .gpa = gpa,
             .ffmpeg_bin = ffmpeg_bin,
             .ffprobe_bin = ffprobe_bin,
+            .heif_convert_bin = heif_convert_bin,
             .max_workers = workers,
             .sem = .{ .permits = workers },
         };
@@ -146,4 +149,51 @@ pub fn detectBinary(io: Io, env_override: ?[]const u8, candidates: []const []con
         return cand;
     }
     return fallback;
+}
+
+pub fn isHeifPath(path: []const u8) bool {
+    if (path.len < 5) return false;
+    const ext = path[path.len - 5 ..];
+    return std.ascii.eqlIgnoreCase(ext, ".heic") or std.ascii.eqlIgnoreCase(ext, ".heif");
+}
+
+/// Decodes a HEIC/HEIF file into a JPEG via `heif-convert` (libheif).
+/// Handles both single-image outputs (`out_jpg`) and multi-image outputs (`<stem>-1.jpg`).
+pub fn decodeHeifToJpeg(
+    ctx: *MediaContext,
+    source: []const u8,
+    out_jpg: []const u8,
+    quality: []const u8,
+    timeout_secs: i64,
+) bool {
+    const ok = runCommand(ctx, &.{
+        ctx.heif_convert_bin,
+        "-q",
+        quality,
+        source,
+        out_jpg,
+    }, timeout_secs);
+    if (ok and fileHasBytes(ctx.io, out_jpg, 64)) {
+        return true;
+    }
+
+    if (std.mem.endsWith(u8, out_jpg, ".jpg")) {
+        const stem = out_jpg[0 .. out_jpg.len - 4];
+        const first_img = std.fmt.allocPrint(ctx.gpa, "{s}-1.jpg", .{stem}) catch return false;
+        defer ctx.gpa.free(first_img);
+
+        if (fileHasBytes(ctx.io, first_img, 64)) {
+            const moved = atomicReplace(ctx.io, first_img, out_jpg);
+            var idx: usize = 2;
+            while (idx <= 6) : (idx += 1) {
+                const extra = std.fmt.allocPrint(ctx.gpa, "{s}-{d}.jpg", .{ stem, idx }) catch break;
+                defer ctx.gpa.free(extra);
+                deleteQuietly(ctx.io, extra);
+            }
+            return moved;
+        }
+    }
+
+    deleteQuietly(ctx.io, out_jpg);
+    return false;
 }

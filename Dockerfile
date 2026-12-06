@@ -69,6 +69,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     nginx-light \
     ffmpeg \
+    libheif-examples \
     mariadb-server \
     mariadb-client \
     ca-certificates \

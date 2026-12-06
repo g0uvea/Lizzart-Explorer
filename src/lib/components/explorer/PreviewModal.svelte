@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { StorageNode } from '$lib/types';
-	import { formatBytes, formatDate, getFileCategory } from '$lib/utils';
+	import { formatBytes, formatDate, getFileCategory, needsWebImagePreview } from '$lib/utils';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { transferManager } from '$lib/stores/transfers.svelte';
 	import {
@@ -44,6 +44,13 @@
 	let canCrop = $derived(category === 'image' && !isGif);
 	let contentUrl = $derived(`/api/files/${node.id}/content?v=${encodeURIComponent(node.updated_at)}`);
 	let streamUrl = $derived(`/api/files/${node.id}/stream?v=${encodeURIComponent(node.updated_at)}`);
+	let imagePreviewUrl = $derived(`/api/files/${node.id}/preview?v=${encodeURIComponent(node.updated_at)}`);
+
+	// Image compatibility fallback (auto-converts .HEIC/.HEIF/.TIFF or unsupported images to cached Web JPEG)
+	let useWebImagePreview = $state(false);
+	let imageLoading = $state(false);
+	let imageError = $state<string | null>(null);
+	let imageSrc = $derived(useWebImagePreview ? imagePreviewUrl : contentUrl);
 
 	function prefersTranscodedVideo(n: StorageNode): boolean {
 		const lowerName = n.name.toLowerCase();
@@ -133,6 +140,9 @@
 		videoError = null;
 		useTranscodedStream = category === 'video' && prefersTranscodedVideo(node);
 		videoLoading = category === 'video';
+		imageError = null;
+		useWebImagePreview = category === 'image' && needsWebImagePreview(node.mime_type, node.name);
+		imageLoading = category === 'image';
 
 		if (category === 'code') {
 			loadingText = true;
@@ -165,6 +175,17 @@
 			return;
 		}
 		videoLoading = false;
+	}
+
+	function handleImageError() {
+		if (!useWebImagePreview) {
+			useWebImagePreview = true;
+			imageLoading = true;
+			imageError = null;
+			return;
+		}
+		imageLoading = false;
+		imageError = 'Não foi possível visualizar esta imagem no navegador. Use o botão Baixar para ver o original.';
 	}
 
 	function handleVideoError() {
@@ -288,7 +309,11 @@
 							</span>
 						{/if}
 						<span class="shrink-0 rounded bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent-300">
-							{category === 'video' && useTranscodedStream ? 'Web H.264' : 'Original'}
+							{category === 'video' && useTranscodedStream
+								? 'Web H.264'
+								: category === 'image' && useWebImagePreview
+									? 'Web JPEG'
+									: 'Original'}
 						</span>
 						<button
 							type="button"
@@ -362,7 +387,7 @@
 				{/if}
 
 				<a
-					href={contentUrl}
+					href={category === 'image' ? imageSrc : contentUrl}
 					target="_blank"
 					class="inline-flex items-center gap-1.5 rounded-lg border border-[#233047] bg-[#182338] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#21304b]"
 				>
@@ -630,13 +655,47 @@
 				{#if category === 'image'}
 					<div class="relative flex max-h-[78dvh] min-h-[220px] items-center justify-center">
 						<div class="flex max-h-[78dvh] w-full items-center justify-center overflow-auto px-10 sm:px-14">
-							<img
-								src={contentUrl}
-								alt={node.name}
-								style="transform: scale({zoom}); transform-origin: center;"
-								class="max-h-[75dvh] max-w-full rounded-lg object-contain shadow-2xl transition-transform duration-150"
-							/>
+							{#if !imageError}
+								{#key `${node.id}:${imageSrc}`}
+									<img
+										src={imageSrc}
+										alt={node.name}
+										onload={() => {
+											imageLoading = false;
+											imageError = null;
+										}}
+										onerror={handleImageError}
+										style="transform: scale({zoom}); transform-origin: center;"
+										class="max-h-[75dvh] max-w-full rounded-lg object-contain shadow-2xl transition-transform duration-150 {imageLoading
+											? 'opacity-0'
+											: 'opacity-100'}"
+									/>
+								{/key}
+							{/if}
 						</div>
+
+						{#if imageLoading && !imageError}
+							<div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#080c14]/70">
+								<Loader2 class="h-8 w-8 animate-spin text-accent-400" />
+								<span class="rounded-lg bg-black/70 px-3 py-1 text-xs font-medium text-slate-200">
+									{useWebImagePreview ? 'Convertendo imagem para visualização web...' : 'Carregando imagem...'}
+								</span>
+							</div>
+						{/if}
+
+						{#if imageError}
+							<div class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#080c14]/90 px-6 text-center">
+								<p class="max-w-md text-sm text-slate-200">{imageError}</p>
+								<button
+									type="button"
+									onclick={startDownload}
+									class="inline-flex items-center gap-2 rounded-xl bg-accent-600 px-4 py-2 text-xs font-semibold text-white hover:bg-accent-500"
+								>
+									<Download class="h-4 w-4" />
+									Baixar original
+								</button>
+							</div>
+						{/if}
 
 						{#if hasPrev}
 							<button

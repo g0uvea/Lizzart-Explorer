@@ -5,9 +5,10 @@ import { spawn } from 'node:child_process';
 import ffmpegStatic from 'ffmpeg-static';
 import { ensureStorageDir, resolveDiskPath } from '$lib/server/storage';
 import { withIoSlot } from '$lib/server/performance';
-import { callZigMedia } from '$lib/server/media';
+import { callZigMedia, callZigMediaDetailed } from '$lib/server/media';
 
 let cachedFfmpegBin: string | null = null;
+let cachedHeifConvertBin: string | null | undefined = undefined;
 
 export function getFfmpegBinary(): string | null {
 	if (cachedFfmpegBin) return cachedFfmpegBin;
@@ -29,6 +30,58 @@ export function getFfmpegBinary(): string | null {
 	}
 
 	return null;
+}
+
+export function getHeifConvertBinary(): string | null {
+	if (cachedHeifConvertBin !== undefined) return cachedHeifConvertBin;
+
+	const candidates = [
+		process.env.HEIF_CONVERT_BIN || '',
+		'/usr/bin/heif-convert',
+		'/usr/local/bin/heif-convert'
+	].filter(Boolean);
+
+	for (const candidate of candidates) {
+		try {
+			fs.accessSync(candidate, fs.constants.X_OK);
+			cachedHeifConvertBin = candidate;
+			return candidate;
+		} catch {
+			// continue checking
+		}
+	}
+
+	cachedHeifConvertBin = null;
+	return null;
+}
+
+export async function decodeHeifToJpegLocal(
+	sourceAbsPath: string,
+	outJpgPath: string,
+	quality = 90
+): Promise<boolean> {
+	const bin = getHeifConvertBinary();
+	if (!bin) return false;
+
+	const ok = await runFfmpeg(bin, ['-q', String(quality), sourceAbsPath, outJpgPath]);
+	if (ok && (await fileHasBytes(outJpgPath))) {
+		return true;
+	}
+
+	if (outJpgPath.endsWith('.jpg')) {
+		const stem = outJpgPath.slice(0, -4);
+		const firstImg = `${stem}-1.jpg`;
+		if (await fileHasBytes(firstImg)) {
+			await fsp.rename(firstImg, outJpgPath).catch(() => {});
+			for (let idx = 2; idx <= 6; idx++) {
+				await fsp.unlink(`${stem}-${idx}.jpg`).catch(() => {});
+			}
+			return fileHasBytes(outJpgPath);
+		}
+	}
+
+	await fsp.unlink(outJpgPath).catch(() => {});
+	return false;
 }
 
 function runFfmpeg(binary: string, args: string[]): Promise<boolean> {
@@ -89,8 +142,8 @@ export async function getOrCreateSquareThumbnail(params: {
 			return null;
 		}
 
-		// 1. Delegate to dedicated native Zig media daemon (Lanczos + unsharp + WebP q82)
-		const zigWebp = await callZigMedia<{ ok: boolean }>(
+		// 1. Delegate to dedicated native Zig media daemon (Lanczos + unsharp + WebP q82 + libheif)
+		const zigWebp = await callZigMediaDetailed<{ ok: boolean }>(
 			'/thumb',
 			{
 				source: sourceAbsPath,
@@ -100,26 +153,30 @@ export async function getOrCreateSquareThumbnail(params: {
 			},
 			25_000
 		);
-		if (zigWebp?.ok && (await fileHasBytes(webpAbsPath))) {
+		if (zigWebp.data?.ok && (await fileHasBytes(webpAbsPath))) {
 			return webpAbsPath;
 		}
 
-		// Fallback to crisp JPEG via Zig if WebP encoder is unavailable
-		const zigJpg = await callZigMedia<{ ok: boolean }>(
-			'/thumb',
-			{
-				source: sourceAbsPath,
-				output: jpgAbsPath,
-				kind: params.category,
-				size: 400
-			},
-			25_000
-		);
-		if (zigJpg?.ok && (await fileHasBytes(jpgAbsPath))) {
-			return jpgAbsPath;
+		// If Zig daemon IS reachable, try crisp JPEG once (in case libwebp is unavailable),
+		// then stop instead of spawning redundant local FFmpeg fallbacks.
+		if (zigWebp.reachable) {
+			const zigJpg = await callZigMediaDetailed<{ ok: boolean }>(
+				'/thumb',
+				{
+					source: sourceAbsPath,
+					output: jpgAbsPath,
+					kind: params.category,
+					size: 400
+				},
+				25_000
+			);
+			if (zigJpg.data?.ok && (await fileHasBytes(jpgAbsPath))) {
+				return jpgAbsPath;
+			}
+			return null;
 		}
 
-		// 2. Fallback to local FFmpeg if Zig daemon is not running (e.g. local dev without daemon)
+		// 2. Fallback to local FFmpeg (+ heif-convert) only when Zig daemon is not running (e.g. local dev)
 		return withIoSlot(async () => {
 			if (await fileHasBytes(webpAbsPath)) return webpAbsPath;
 			if (await fileHasBytes(jpgAbsPath)) return jpgAbsPath;
@@ -129,43 +186,27 @@ export async function getOrCreateSquareThumbnail(params: {
 			const vf =
 				'scale=400:400:force_original_aspect_ratio=increase:flags=lanczos+accurate_rnd+full_chroma_int,crop=400:400,unsharp=3:3:0.45:3:3:0.0';
 			const tempWebp = `${webpAbsPath}.tmp.webp`;
+			const heifTmp = `${webpAbsPath}.heif.jpg`;
+			let effectiveSource = sourceAbsPath;
 
-			let ok = false;
-			if (params.category === 'video') {
-				ok = await runFfmpeg(binary, [
-					'-y',
-					'-threads',
-					'1',
-					'-ss',
-					'00:00:01.000',
-					'-i',
-					sourceAbsPath,
-					'-an',
-					'-sn',
-					'-dn',
-					'-frames:v',
-					'1',
-					'-vf',
-					vf,
-					'-c:v',
-					'libwebp',
-					'-quality',
-					'82',
-					'-compression_level',
-					'5',
-					'-preset',
-					'photo',
-					tempWebp
-				]);
-				if (!ok || !(await fileHasBytes(tempWebp))) {
+			const isHeif = /\.(heic|heif)$/i.test(sourceAbsPath);
+			if (params.category === 'image' && isHeif && getHeifConvertBinary()) {
+				if (await decodeHeifToJpegLocal(sourceAbsPath, heifTmp, 90)) {
+					effectiveSource = heifTmp;
+				}
+			}
+
+			try {
+				let ok = false;
+				if (params.category === 'video') {
 					ok = await runFfmpeg(binary, [
 						'-y',
 						'-threads',
 						'1',
 						'-ss',
-						'00:00:00.000',
+						'00:00:01.000',
 						'-i',
-						sourceAbsPath,
+						effectiveSource,
 						'-an',
 						'-sn',
 						'-dn',
@@ -183,63 +224,119 @@ export async function getOrCreateSquareThumbnail(params: {
 						'photo',
 						tempWebp
 					]);
+					if (!ok || !(await fileHasBytes(tempWebp))) {
+						ok = await runFfmpeg(binary, [
+							'-y',
+							'-threads',
+							'1',
+							'-ss',
+							'00:00:00.000',
+							'-i',
+							effectiveSource,
+							'-an',
+							'-sn',
+							'-dn',
+							'-frames:v',
+							'1',
+							'-vf',
+							vf,
+							'-c:v',
+							'libwebp',
+							'-quality',
+							'82',
+							'-compression_level',
+							'5',
+							'-preset',
+							'photo',
+							tempWebp
+						]);
+					}
+				} else {
+					ok = await runFfmpeg(binary, [
+						'-y',
+						'-threads',
+						'1',
+						'-i',
+						effectiveSource,
+						'-frames:v',
+						'1',
+						'-vf',
+						vf,
+						'-c:v',
+						'libwebp',
+						'-quality',
+						'82',
+						'-compression_level',
+						'5',
+						'-preset',
+						'photo',
+						tempWebp
+					]);
+
+					// Fallback for extensionless HEIC blobs
+					if ((!ok || !(await fileHasBytes(tempWebp))) && !isHeif && getHeifConvertBinary()) {
+						if (await decodeHeifToJpegLocal(sourceAbsPath, heifTmp, 90)) {
+							effectiveSource = heifTmp;
+							ok = await runFfmpeg(binary, [
+								'-y',
+								'-threads',
+								'1',
+								'-i',
+								effectiveSource,
+								'-frames:v',
+								'1',
+								'-vf',
+								vf,
+								'-c:v',
+								'libwebp',
+								'-quality',
+								'82',
+								'-compression_level',
+								'5',
+								'-preset',
+								'photo',
+								tempWebp
+							]);
+						}
+					}
 				}
-			} else {
-				ok = await runFfmpeg(binary, [
+
+				if (ok && (await fileHasBytes(tempWebp))) {
+					await fsp.rename(tempWebp, webpAbsPath).catch(() => {});
+					return webpAbsPath;
+				}
+				await fsp.unlink(tempWebp).catch(() => {});
+
+				// JPEG fallback if local ffmpeg lacks libwebp
+				const tempJpg = `${jpgAbsPath}.tmp.jpg`;
+				const okJpg = await runFfmpeg(binary, [
 					'-y',
 					'-threads',
 					'1',
+					...(params.category === 'video' ? ['-ss', '00:00:00.000'] : []),
 					'-i',
-					sourceAbsPath,
+					effectiveSource,
+					'-an',
+					'-sn',
+					'-dn',
 					'-frames:v',
 					'1',
 					'-vf',
 					vf,
-					'-c:v',
-					'libwebp',
-					'-quality',
-					'82',
-					'-compression_level',
-					'5',
-					'-preset',
-					'photo',
-					tempWebp
+					'-q:v',
+					'3',
+					tempJpg
 				]);
-			}
 
-			if (ok && (await fileHasBytes(tempWebp))) {
-				await fsp.rename(tempWebp, webpAbsPath).catch(() => {});
-				return webpAbsPath;
+				if (okJpg && (await fileHasBytes(tempJpg))) {
+					await fsp.rename(tempJpg, jpgAbsPath).catch(() => {});
+					return jpgAbsPath;
+				}
+				await fsp.unlink(tempJpg).catch(() => {});
+				return null;
+			} finally {
+				await fsp.unlink(heifTmp).catch(() => {});
 			}
-			await fsp.unlink(tempWebp).catch(() => {});
-
-			// JPEG fallback if local ffmpeg lacks libwebp
-			const tempJpg = `${jpgAbsPath}.tmp.jpg`;
-			const okJpg = await runFfmpeg(binary, [
-				'-y',
-				'-threads',
-				'1',
-				...(params.category === 'video' ? ['-ss', '00:00:00.000'] : []),
-				'-i',
-				sourceAbsPath,
-				'-an',
-				'-sn',
-				'-dn',
-				'-frames:v',
-				'1',
-				'-vf',
-				vf,
-				'-q:v',
-				'3',
-				tempJpg
-			]);
-
-			if (okJpg && (await fileHasBytes(tempJpg))) {
-				await fsp.rename(tempJpg, jpgAbsPath).catch(() => {});
-				return jpgAbsPath;
-			}
-			await fsp.unlink(tempJpg).catch(() => {});
-			return null;
 		});
 	})().finally(() => {
 		inFlightThumbs.delete(cacheKey);

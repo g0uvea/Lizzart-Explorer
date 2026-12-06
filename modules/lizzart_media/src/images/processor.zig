@@ -7,6 +7,11 @@ pub const AvatarResult = struct {
     is_webp: bool,
 };
 
+pub const WebImagePreviewResult = struct {
+    ok: bool,
+    cached: bool,
+};
+
 pub fn generateThumbnail(
     ctx: *common.MediaContext,
     source: []const u8,
@@ -14,6 +19,89 @@ pub fn generateThumbnail(
     size: u32,
 ) !thumbs.ThumbResult {
     return thumbs.generate(ctx, source, output, .image, size);
+}
+
+/// Converts a browser-incompatible image (e.g. HEIC/HEIF/TIFF) into a cached web-compatible JPEG.
+pub fn ensureWebPreview(
+    ctx: *common.MediaContext,
+    source: []const u8,
+    output: []const u8,
+) !WebImagePreviewResult {
+    if (common.fileHasBytes(ctx.io, output, 64)) {
+        return .{ .ok = true, .cached = true };
+    }
+    if (!common.fileHasBytes(ctx.io, source, 1)) {
+        return .{ .ok = false, .cached = false };
+    }
+
+    const is_leader = try ctx.acquireInFlight(output);
+    if (!is_leader) {
+        return .{
+            .ok = common.fileHasBytes(ctx.io, output, 64),
+            .cached = true,
+        };
+    }
+    defer ctx.releaseInFlight(output);
+
+    if (common.fileHasBytes(ctx.io, output, 64)) {
+        return .{ .ok = true, .cached = true };
+    }
+
+    common.ensureParentDir(ctx.io, output);
+
+    const tmp_jpg = try std.fmt.allocPrint(ctx.gpa, "{s}.tmp.jpg", .{output});
+    defer {
+        common.deleteQuietly(ctx.io, tmp_jpg);
+        ctx.gpa.free(tmp_jpg);
+    }
+
+    ctx.acquireWorker();
+    const ok = blk: {
+        defer ctx.releaseWorker();
+
+        // 1. Direct libheif decode for HEIC/HEIF (fast, preserves EXIF orientation, high quality)
+        if (common.isHeifPath(source)) {
+            if (common.decodeHeifToJpeg(ctx, source, tmp_jpg, "90", 35)) {
+                break :blk true;
+            }
+        }
+
+        // 2. FFmpeg decode (handles TIFF, BMP, etc.)
+        const ff_ok = common.runCommand(ctx, &.{
+            ctx.ffmpeg_bin,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-threads",
+            "2",
+            "-i",
+            source,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            tmp_jpg,
+        }, 35);
+        if (ff_ok and common.fileHasBytes(ctx.io, tmp_jpg, 64)) {
+            break :blk true;
+        }
+
+        // 3. Fallback to libheif for extensionless HEIC/HEIF blobs
+        if (!common.isHeifPath(source)) {
+            break :blk common.decodeHeifToJpeg(ctx, source, tmp_jpg, "90", 35);
+        }
+
+        break :blk false;
+    };
+
+    if (ok and common.fileHasBytes(ctx.io, tmp_jpg, 64)) {
+        if (common.atomicReplace(ctx.io, tmp_jpg, output)) {
+            return .{ .ok = true, .cached = false };
+        }
+    }
+
+    return .{ .ok = false, .cached = false };
 }
 
 /// Optimizes an uploaded avatar to 160x160 WebP (with JPEG fallback).

@@ -8,8 +8,13 @@
 	import { dragStore, LIZZART_DRAG_MIME } from '$lib/stores/drag.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { dialog } from '$lib/stores/dialog.svelte';
+	import { i18n } from '$lib/stores/i18n.svelte';
 	import { formatBytes, formatDate, getFileCategory, isPreviewable } from '$lib/utils';
 	import FileIcon from '$lib/components/explorer/FileIcon.svelte';
+	import LazyThumb from '$lib/components/explorer/LazyThumb.svelte';
+	import MediaTimelineGrid from '$lib/components/explorer/MediaTimelineGrid.svelte';
+	import MediaTimelineScrubber from '$lib/components/explorer/MediaTimelineScrubber.svelte';
+	import { buildMediaTimeline } from '$lib/components/explorer/timeline';
 	import {
 		Upload,
 		FolderPlus,
@@ -40,8 +45,7 @@
 		Check,
 		MoreVertical,
 		Layers,
-		Shield,
-		Play
+		Shield
 	} from 'lucide-svelte';
 
 	let { data } = $props();
@@ -67,7 +71,24 @@
 	let displayMode = $state<'grid' | 'list'>('grid');
 	let sortBy = $state<'name' | 'date' | 'size'>('name');
 	let sortDir = $state<'asc' | 'desc'>('asc');
+	let mediaSortOverride = $state<{ by: 'name' | 'date' | 'size'; dir: 'asc' | 'desc' } | null>(null);
 	let prefsInitialized = false;
+
+	let isMediaView = $derived((view === 'photos' || view === 'videos') && !debouncedSearch);
+	let effectiveSortBy = $derived<'name' | 'date' | 'size'>(
+		isMediaView ? (mediaSortOverride?.by ?? 'date') : sortBy
+	);
+	let effectiveSortDir = $derived<'asc' | 'desc'>(
+		isMediaView ? (mediaSortOverride?.dir ?? 'desc') : sortDir
+	);
+	let useMediaTimeline = $derived(
+		isMediaView && displayMode === 'grid' && effectiveSortBy === 'date'
+	);
+
+	$effect(() => {
+		void view;
+		mediaSortOverride = null;
+	});
 
 	$effect(() => {
 		if (!prefsInitialized && data.user) {
@@ -129,12 +150,48 @@
 	let showNewFolderModal = $state(false);
 	let newFolderName = $state('');
 
-	let failedThumbs = $state<Set<string>>(new Set());
-	function markThumbFailed(id: string) {
-		const next = new Set(failedThumbs);
-		next.add(id);
-		failedThumbs = next;
+	// Progressive windowing: render items in smooth batches as the user scrolls so large libraries
+	// (300–1200+ photos/videos) never freeze the main thread on initial paint or scroll.
+	const INITIAL_VISIBLE = 60;
+	const BATCH_INCREMENT = 60;
+	let visibleCount = $state(INITIAL_VISIBLE);
+	let loadMoreSentinelEl = $state<HTMLDivElement | null>(null);
+	let visibleNodes = $derived(nodes.length > visibleCount ? nodes.slice(0, visibleCount) : nodes);
+	let hasMoreNodes = $derived(visibleCount < nodes.length);
+	let mediaTimeline = $derived(
+		useMediaTimeline ? buildMediaTimeline(nodes, i18n.bcp47 || 'pt-BR') : null
+	);
+
+	function toggleSelectDay(dayNodes: StorageNode[]) {
+		const allSelected = dayNodes.length > 0 && dayNodes.every((n) => selectedIds.has(n.id));
+		const next = new Set(selectedIds);
+		for (const n of dayNodes) {
+			if (allSelected) next.delete(n.id);
+			else next.add(n.id);
+		}
+		selectedIds = next;
 	}
+
+	$effect(() => {
+		const root = contentAreaEl;
+		const sentinel = loadMoreSentinelEl;
+		if (!root || !sentinel || !hasMoreNodes) return;
+
+		const obs = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((e) => e.isIntersecting)) {
+					visibleCount = Math.min(nodes.length, visibleCount + BATCH_INCREMENT);
+				}
+			},
+			{
+				root,
+				rootMargin: '600px 0px',
+				threshold: 0
+			}
+		);
+		obs.observe(sentinel);
+		return () => obs.disconnect();
+	});
 
 	let renameNode = $state<StorageNode | null>(null);
 	let renameValue = $state('');
@@ -172,8 +229,8 @@
 			if (activeWsId && view !== 'shared') params.set('workspaceId', activeWsId);
 			if (parentId) params.set('parentId', parentId);
 			if (debouncedSearch) params.set('search', debouncedSearch);
-			params.set('sort', sortBy);
-			params.set('dir', sortDir);
+			params.set('sort', effectiveSortBy);
+			params.set('dir', effectiveSortDir);
 
 			const res = await fetch(`/api/files?${params.toString()}`);
 			const payload = await res.json();
@@ -183,6 +240,8 @@
 				return;
 			}
 			nodes = payload.nodes;
+			visibleCount = INITIAL_VISIBLE;
+			if (contentAreaEl) contentAreaEl.scrollTop = 0;
 			breadcrumbs = payload.breadcrumbs;
 			currentPermission = payload.currentPermission || 'viewer';
 			if (payload.quota && activeWs) {
@@ -206,8 +265,8 @@
 		void activeWsId;
 		void parentId;
 		void debouncedSearch;
-		void sortBy;
-		void sortDir;
+		void effectiveSortBy;
+		void effectiveSortDir;
 		void dragStore.version;
 		loadNodes();
 	});
@@ -1040,6 +1099,14 @@
 	}
 
 	function toggleSort(col: 'name' | 'date' | 'size') {
+		if (isMediaView) {
+			if (effectiveSortBy === col) {
+				mediaSortOverride = { by: col, dir: effectiveSortDir === 'asc' ? 'desc' : 'asc' };
+			} else {
+				mediaSortOverride = { by: col, dir: col === 'name' ? 'asc' : 'desc' };
+			}
+			return;
+		}
 		if (sortBy === col) {
 			sortDir = sortDir === 'asc' ? 'desc' : 'asc';
 		} else {
@@ -1312,7 +1379,7 @@
 				<button
 					type="button"
 					onclick={() => toggleSort('name')}
-					class="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition {sortBy === 'name'
+					class="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition {effectiveSortBy === 'name'
 						? 'bg-[#19253c] text-accent-300'
 						: 'hover:bg-[#131c2e] hover:text-slate-200'}"
 				>
@@ -1321,7 +1388,7 @@
 				<button
 					type="button"
 					onclick={() => toggleSort('date')}
-					class="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition {sortBy === 'date'
+					class="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition {effectiveSortBy === 'date'
 						? 'bg-[#19253c] text-accent-300'
 						: 'hover:bg-[#131c2e] hover:text-slate-200'}"
 				>
@@ -1330,7 +1397,7 @@
 				<button
 					type="button"
 					onclick={() => toggleSort('size')}
-					class="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition {sortBy === 'size'
+					class="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition {effectiveSortBy === 'size'
 						? 'bg-[#19253c] text-accent-300'
 						: 'hover:bg-[#131c2e] hover:text-slate-200'}"
 				>
@@ -1339,7 +1406,8 @@
 			</div>
 		</div>
 
-		<!-- BOUNDED CONTENT AREA -->
+		<!-- BOUNDED CONTENT AREA (wrapped so the Google Photos timeline rail stays pinned inside) -->
+		<div class="relative flex min-h-0 min-w-0 flex-1">
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			bind:this={contentAreaEl}
@@ -1347,7 +1415,9 @@
 			oncontextmenu={(e) => openContextMenu(e, null)}
 			role="region"
 			aria-label="Área de conteúdo dos arquivos"
-			class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-1 rounded-2xl"
+			class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto rounded-2xl {useMediaTimeline
+				? 'lizzart-timeline-scroll pr-0'
+				: 'pr-1'}"
 		>
 			{#if marquee && marqueeBounds}
 				{@const rectL = Math.min(marquee.startX, marquee.curX)}
@@ -1427,9 +1497,24 @@
 						</div>
 					{/if}
 				</div>
+			{:else if useMediaTimeline && mediaTimeline}
+				<MediaTimelineGrid
+					timeline={mediaTimeline}
+					{visibleCount}
+					{selectedIds}
+					mediaKind={view === 'videos' ? 'videos' : 'photos'}
+					onNodeClick={handleNodeClick}
+					onNodeDoubleClick={handleNodeDoubleClick}
+					onNodeContextMenu={openContextMenu}
+					onNodeDragStart={onNodeDragStart}
+					onNodeDragEnd={onNodeDragEnd}
+					onToggleStar={toggleStar}
+					onOpenMenuButton={openMenuFromButton}
+					onToggleSelectDay={toggleSelectDay}
+				/>
 			{:else if displayMode === 'grid'}
 				<div class="grid grid-cols-2 gap-3 pb-6 sm:grid-cols-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-					{#each nodes as node (node.id)}
+					{#each visibleNodes as node (node.id)}
 						{@const isSelected = selectedIds.has(node.id)}
 						{@const isDragging = dragStore.draggingIds.has(node.id)}
 						{@const isDropTarget = dropHoverFolderId === node.id}
@@ -1440,8 +1525,7 @@
 						{@const hasVisualThumb =
 							node.type === 'file' &&
 							!node.is_trashed &&
-							(cat === 'image' || cat === 'video') &&
-							!failedThumbs.has(node.id)}
+							(cat === 'image' || cat === 'video')}
 						<div
 							data-node-id={node.id}
 							draggable={!node.is_trashed && (node.permission === 'owner' || node.permission === 'editor')}
@@ -1465,33 +1549,25 @@
 							onkeydown={(e) => {
 								if (e.key === 'Enter') handleNodeDoubleClick(node);
 							}}
-							class="group flex min-w-0 flex-col overflow-hidden rounded-2xl border transition {isDragging
+							class="lizzart-grid-card group flex min-w-0 flex-col overflow-hidden rounded-2xl border transition-colors {isDragging
 								? 'opacity-45'
 								: ''} {isDropTarget
 								? 'scale-[1.02] border-accent-400 bg-accent-500/20 shadow-2xl ring-2 ring-accent-400'
 								: isSelected
 									? 'border-accent-400 bg-[#18273e] shadow-xl ring-2 ring-accent-500/35'
-									: 'border-[#1f2d45] bg-[#131c2e] hover:border-accent-500/40 hover:bg-[#172238] hover:shadow-xl hover:shadow-black/30'}"
+									: 'border-[#1f2d45] bg-[#131c2e] hover:border-accent-500/40 hover:bg-[#172238]'}"
 						>
 							<!-- Uniform Square Thumbnail Area (1:1 aspect-square for all cards: Videos, Photos, Folders & Files) -->
 							<div class="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-[#0e1525]">
 								{#if hasVisualThumb}
-									<img
+									<LazyThumb
 										src="/api/files/{node.id}/thumb?v={encodeURIComponent(node.updated_at)}"
 										alt={node.name}
-										loading="lazy"
-										decoding="async"
-										draggable="false"
-										onerror={() => markThumbFailed(node.id)}
-										class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+										type={node.type}
+										mime={node.mime_type}
+										name={node.name}
+										isVideo={cat === 'video'}
 									/>
-									{#if cat === 'video'}
-										<div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 transition group-hover:bg-black/35">
-											<div class="flex h-10 w-10 items-center justify-center rounded-full bg-black/65 text-white shadow-lg ring-1 ring-white/20">
-												<Play class="ml-0.5 h-4 w-4 fill-white" />
-											</div>
-										</div>
-									{/if}
 								{:else}
 									<FileIcon type={node.type} mime={node.mime_type} name={node.name} size="lg" />
 								{/if}
@@ -1588,7 +1664,7 @@
 							</tr>
 						</thead>
 						<tbody class="divide-y divide-[#1a253a]">
-							{#each nodes as node (node.id)}
+							{#each visibleNodes as node (node.id)}
 								{@const isSelected = selectedIds.has(node.id)}
 								{@const isDragging = dragStore.draggingIds.has(node.id)}
 								{@const isDropTarget = dropHoverFolderId === node.id}
@@ -1610,7 +1686,7 @@
 									onclick={(e) => handleNodeClick(node, e)}
 									ondblclick={() => handleNodeDoubleClick(node)}
 									oncontextmenu={(e) => openContextMenu(e, node)}
-									class="transition {isDragging ? 'opacity-45' : ''} {isDropTarget
+									class="lizzart-list-row transition-colors {isDragging ? 'opacity-45' : ''} {isDropTarget
 										? 'bg-accent-500/25 ring-1 ring-inset ring-accent-400'
 										: isSelected
 											? 'bg-accent-500/15'
@@ -1655,6 +1731,27 @@
 					</table>
 				</div>
 			{/if}
+
+			{#if hasMoreNodes}
+				<div
+					bind:this={loadMoreSentinelEl}
+					class="flex shrink-0 items-center justify-center py-4 text-xs text-slate-500"
+				>
+					Carregando mais itens ({visibleNodes.length} de {nodes.length})...
+				</div>
+			{/if}
+		</div>
+
+		{#if useMediaTimeline && mediaTimeline && nodes.length > 0}
+			<MediaTimelineScrubber
+				timeline={mediaTimeline}
+				{visibleCount}
+				scrollContainer={contentAreaEl}
+				onEnsureVisible={(minCount) => {
+					visibleCount = Math.min(nodes.length, Math.max(visibleCount, minCount));
+				}}
+			/>
+		{/if}
 		</div>
 	{/if}
 </div>
@@ -1822,7 +1919,25 @@
 {/if}
 
 <style>
+	.lizzart-grid-card {
+		content-visibility: auto;
+		contain-intrinsic-size: auto 240px;
+		contain: layout style paint;
+	}
+
+	.lizzart-list-row {
+		content-visibility: auto;
+		contain-intrinsic-size: auto 56px;
+	}
+
 	@media (min-width: 640px) {
+		.lizzart-timeline-scroll::-webkit-scrollbar {
+			display: none;
+		}
+		.lizzart-timeline-scroll {
+			-ms-overflow-style: none;
+			scrollbar-width: none;
+		}
 		[role='menu'] {
 			left: var(--ctx-x);
 			top: var(--ctx-y);

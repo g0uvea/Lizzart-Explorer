@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { getEffectivePermission } from '$lib/server/permissions';
 import { getOrCreateSquareThumbnail } from '$lib/server/thumbnails';
 import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
-import { getFileCategory } from '$lib/utils';
+import { getFileCategory, needsWebImagePreview } from '$lib/utils';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
 	if (!locals.user) {
@@ -55,8 +55,8 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 		});
 	}
 
-	// Fallback for images if FFmpeg couldn't decode an exotic format: stream original image
-	if (category === 'image') {
+	// Fallback for browser-native images if FFmpeg couldn't generate a thumb (never stream raw HEIC/TIFF to <img>)
+	if (category === 'image' && !needsWebImagePreview(node.mime_type, node.name)) {
 		const stat = await getFileStat(node.disk_path);
 		const stream = createFileReadStream(node.disk_path);
 		return new Response(nodeStreamToWebStream(stream), {

@@ -140,6 +140,37 @@ fn handleRequest(ctx: *common.MediaContext, req: *http.Server.Request) void {
         return;
     }
 
+    if (std.mem.eql(u8, target, "/image/web-preview")) {
+        const parsed = std.json.parseFromSlice(WebPreviewPayload, ctx.gpa, raw_body, .{
+            .ignore_unknown_fields = true,
+        }) catch {
+            sendJson(req, .bad_request, "{\"ok\":false,\"error\":\"invalid_json\"}");
+            return;
+        };
+        defer parsed.deinit();
+        const p = parsed.value;
+
+        const res = images.ensureWebPreview(ctx, p.source, p.output) catch {
+            sendJson(req, .internal_server_error, "{\"ok\":false,\"error\":\"image_preview_failed\"}");
+            return;
+        };
+        if (!res.ok) {
+            sendJson(req, .unprocessable_entity, "{\"ok\":false,\"error\":\"image_preview_failed\"}");
+            return;
+        }
+        const resp = std.fmt.allocPrint(
+            ctx.gpa,
+            "{{\"ok\":true,\"cached\":{s}}}",
+            .{if (res.cached) "true" else "false"},
+        ) catch {
+            sendJson(req, .ok, "{\"ok\":true}");
+            return;
+        };
+        defer ctx.gpa.free(resp);
+        sendJson(req, .ok, resp);
+        return;
+    }
+
     if (std.mem.eql(u8, target, "/image/avatar")) {
         const parsed = std.json.parseFromSlice(AvatarPayload, ctx.gpa, raw_body, .{
             .ignore_unknown_fields = true,
@@ -258,16 +289,22 @@ pub fn main(init: std.process.Init) !void {
         &.{ "/usr/bin/ffprobe", "/usr/local/bin/ffprobe" },
         "ffprobe",
     );
+    const heif_convert_bin = common.detectBinary(
+        io,
+        env.get("HEIF_CONVERT_BIN"),
+        &.{ "/usr/bin/heif-convert", "/usr/local/bin/heif-convert" },
+        "heif-convert",
+    );
 
-    var ctx = common.MediaContext.init(io, gpa, ffmpeg_bin, ffprobe_bin, max_workers);
+    var ctx = common.MediaContext.init(io, gpa, ffmpeg_bin, ffprobe_bin, heif_convert_bin, max_workers);
 
     const address = try Io.net.IpAddress.parse(host, port);
     var listener = try address.listen(io, .{ .reuse_address = true });
     defer listener.deinit(io);
 
     std.debug.print(
-        "[Lizzart Media Zig] Escutando em http://{s}:{d} (workers={d}, ffmpeg={s})\n",
-        .{ host, port, ctx.max_workers, ffmpeg_bin },
+        "[Lizzart Media Zig] Escutando em http://{s}:{d} (workers={d}, ffmpeg={s}, heif-convert={s})\n",
+        .{ host, port, ctx.max_workers, ffmpeg_bin, heif_convert_bin },
     );
 
     while (true) {

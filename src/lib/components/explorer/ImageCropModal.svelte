@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { StorageNode } from '$lib/types';
+	import { needsWebImagePreview } from '$lib/utils';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { X, Crop, Sparkles, Save, CopyPlus, RotateCcw } from 'lucide-svelte';
 
@@ -35,7 +36,11 @@
 	// Threshold for auto black-border detection (0-255 luminance)
 	let borderThreshold = $state(22);
 
-	let imageUrl = $derived(`/api/files/${node.id}/content?t=${encodeURIComponent(node.updated_at)}`);
+	let imageUrl = $derived(
+		needsWebImagePreview(node.mime_type, node.name)
+			? `/api/files/${node.id}/preview?t=${encodeURIComponent(node.updated_at)}`
+			: `/api/files/${node.id}/content?t=${encodeURIComponent(node.updated_at)}`
+	);
 
 	function onImageLoad() {
 		if (!imgEl) return;
