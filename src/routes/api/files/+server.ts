@@ -57,7 +57,10 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 
 	const orderColumn =
 		sortBy === 'size' ? 'n.size_bytes' : sortBy === 'date' ? 'n.updated_at' : 'n.name';
-	const orderClause = `ORDER BY (n.type = 'folder') DESC, ${orderColumn} ${sortDir}`;
+	const orderClause =
+		sortBy === 'date'
+			? `ORDER BY (n.type = 'folder') DESC, n.updated_at ${sortDir}, n.created_at ${sortDir}, n.name ASC`
+			: `ORDER BY (n.type = 'folder') DESC, ${orderColumn} ${sortDir}`;
 
 	const creatorSelect = `CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')) AS created_by_name, u.username AS created_by_username, w.name AS workspace_name`;
 
