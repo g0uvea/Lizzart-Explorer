@@ -4,7 +4,6 @@
 	import { themeStore } from '$lib/stores/theme.svelte';
 	import { i18n } from '$lib/stores/i18n.svelte';
 	import { transferManager } from '$lib/stores/transfers.svelte';
-	import ToastContainer from '$lib/components/ToastContainer.svelte';
 	import TransferQueue from '$lib/components/TransferQueue.svelte';
 	import DialogModal from '$lib/components/DialogModal.svelte';
 
@@ -35,5 +34,4 @@
 
 {@render children()}
 <TransferQueue />
-<ToastContainer />
 <DialogModal />
