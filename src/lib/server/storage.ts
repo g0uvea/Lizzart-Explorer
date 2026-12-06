@@ -105,7 +105,7 @@ export async function migrateStorageDirectory(
 ): Promise<number> {
 	if (path.resolve(oldResolved) === path.resolve(newResolved)) return 0;
 	let total = 0;
-	for (const sub of ['workspaces', 'blobs', 'avatars', 'backups', 'thumbs']) {
+	for (const sub of ['workspaces', 'blobs', 'avatars', 'backups', 'thumbs', 'previews']) {
 		const src = path.join(oldResolved, sub);
 		const dst = path.join(newResolved, sub);
 		total += await copyDirRecursive(src, dst);
@@ -121,6 +121,7 @@ export async function ensureStorageDir(): Promise<void> {
 		fsp.mkdir(path.join(storageRootResolved, 'avatars'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'backups'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'thumbs'), { recursive: true }),
+		fsp.mkdir(path.join(storageRootResolved, 'previews'), { recursive: true }),
 		fsp.mkdir(path.join(storageRootResolved, 'transcodes'), { recursive: true })
 	]);
 }
@@ -558,11 +559,16 @@ export function detectMimeType(fileName: string, providedMime?: string): string 
 		'.png': 'image/png',
 		'.jpg': 'image/jpeg',
 		'.jpeg': 'image/jpeg',
+		'.jfif': 'image/jpeg',
 		'.gif': 'image/gif',
 		'.webp': 'image/webp',
 		'.svg': 'image/svg+xml',
 		'.bmp': 'image/bmp',
 		'.avif': 'image/avif',
+		'.heic': 'image/heic',
+		'.heif': 'image/heif',
+		'.tif': 'image/tiff',
+		'.tiff': 'image/tiff',
 		'.ico': 'image/x-icon',
 		'.mp4': 'video/mp4',
 		'.webm': 'video/webm',

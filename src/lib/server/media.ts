@@ -1,19 +1,25 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { ensureStorageDir, resolveDiskPath } from '$lib/server/storage';
-import { getFfmpegBinary } from '$lib/server/thumbnails';
+import { getFfmpegBinary, getHeifConvertBinary, decodeHeifToJpegLocal } from '$lib/server/thumbnails';
 import { withIoSlot } from '$lib/server/performance';
 
 const MEDIA_SERVICE_URL =
 	process.env.MEDIA_SERVICE_URL ||
 	`http://${process.env.MEDIA_HOST || '127.0.0.1'}:${process.env.MEDIA_PORT || '3002'}`;
 
-export async function callZigMedia<T = { ok: boolean }>(
+export interface ZigMediaCallResult<T = { ok: boolean }> {
+	reachable: boolean;
+	data: T | null;
+}
+
+export async function callZigMediaDetailed<T = { ok: boolean }>(
 	endpoint: string,
 	payload: Record<string, unknown>,
 	timeoutMs = 30_000
-): Promise<T | null> {
+): Promise<ZigMediaCallResult<T>> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
@@ -23,16 +29,28 @@ export async function callZigMedia<T = { ok: boolean }>(
 			body: JSON.stringify(payload),
 			signal: controller.signal
 		});
-		if (!res.ok) return null;
-		return (await res.json()) as T;
+		if (!res.ok) {
+			return { reachable: true, data: null };
+		}
+		return { reachable: true, data: (await res.json()) as T };
 	} catch {
-		return null;
+		return { reachable: false, data: null };
 	} finally {
 		clearTimeout(timer);
 	}
 }
 
+export async function callZigMedia<T = { ok: boolean }>(
+	endpoint: string,
+	payload: Record<string, unknown>,
+	timeoutMs = 30_000
+): Promise<T | null> {
+	const result = await callZigMediaDetailed<T>(endpoint, payload, timeoutMs);
+	return result.data;
+}
+
 const inFlightTranscodes = new Map<string, Promise<string | null>>();
+const inFlightImagePreviews = new Map<string, Promise<string | null>>();
 
 function runFfmpegFallback(binary: string, args: string[], timeoutMs = 180_000): Promise<boolean> {
 	return new Promise((resolve) => {
@@ -186,4 +204,119 @@ export async function getOrCreateWebVideoPreview(params: {
 
 	inFlightTranscodes.set(cacheKey, job);
 	return job;
+}
+
+/**
+ * Produces (and caches under storage/previews/) a universally viewable high-quality JPEG
+ * preview for browser-incompatible image formats (e.g. iPhone .HEIC/.HEIF, .TIFF).
+ * Delegates to the native Zig `lizzart_media` service when running, with local libheif/FFmpeg fallback.
+ */
+export async function getOrCreateWebImagePreview(params: {
+	nodeId: string;
+	diskPath: string;
+	sha256: string | null;
+	fileName?: string;
+}): Promise<string | null> {
+	await ensureStorageDir();
+
+	const cacheKey = `${params.nodeId}-${(params.sha256 || 'v1').slice(0, 16)}-web`;
+	const relPath = path.join('previews', `${cacheKey}.jpg`).replace(/\\/g, '/');
+	const outAbsPath = resolveDiskPath(relPath);
+
+	if (await fileReady(outAbsPath, 64)) {
+		return outAbsPath;
+	}
+
+	const existing = inFlightImagePreviews.get(cacheKey);
+	if (existing) return existing;
+
+	const job = (async () => {
+		const sourceAbsPath = resolveDiskPath(params.diskPath);
+		try {
+			await fsp.access(sourceAbsPath);
+		} catch {
+			return null;
+		}
+
+		// 1. Prefer dedicated Zig media daemon
+		const zigRes = await callZigMediaDetailed<{ ok: boolean }>(
+			'/image/web-preview',
+			{ source: sourceAbsPath, output: outAbsPath },
+			45_000
+		);
+		if (zigRes.data?.ok && (await fileReady(outAbsPath, 64))) {
+			return outAbsPath;
+		}
+		if (zigRes.reachable) {
+			return null;
+		}
+
+		// 2. Fallback to local libheif (`heif-convert`) + FFmpeg if Zig daemon is offline
+		return withIoSlot(async () => {
+			if (await fileReady(outAbsPath, 64)) return outAbsPath;
+			const tmpJpg = `${outAbsPath}.tmp.jpg`;
+			const lower = `${params.fileName || ''} ${sourceAbsPath}`.toLowerCase();
+			const looksHeif = /\.(heic|heif)\b/.test(lower);
+
+			if (looksHeif && getHeifConvertBinary()) {
+				const decoded = await decodeHeifToJpegLocal(sourceAbsPath, tmpJpg, 90);
+				if (decoded && (await fileReady(tmpJpg, 64))) {
+					await fsp.rename(tmpJpg, outAbsPath).catch(() => {});
+					return outAbsPath;
+				}
+			}
+
+			const binary = getFfmpegBinary();
+			if (binary) {
+				const ok = await runFfmpegFallback(
+					binary,
+					[
+						'-y',
+						'-hide_banner',
+						'-loglevel',
+						'error',
+						'-threads',
+						'2',
+						'-i',
+						sourceAbsPath,
+						'-frames:v',
+						'1',
+						'-q:v',
+						'2',
+						tmpJpg
+					],
+					35_000
+				);
+				if (ok && (await fileReady(tmpJpg, 64))) {
+					await fsp.rename(tmpJpg, outAbsPath).catch(() => {});
+					return outAbsPath;
+				}
+			}
+
+			if (!looksHeif && getHeifConvertBinary()) {
+				const decoded = await decodeHeifToJpegLocal(sourceAbsPath, tmpJpg, 90);
+				if (decoded && (await fileReady(tmpJpg, 64))) {
+					await fsp.rename(tmpJpg, outAbsPath).catch(() => {});
+					return outAbsPath;
+				}
+			}
+
+			await fsp.unlink(tmpJpg).catch(() => {});
+			return null;
+		});
+	})().finally(() => {
+		inFlightImagePreviews.delete(cacheKey);
+	});
+
+	inFlightImagePreviews.set(cacheKey, job);
+	return job;
+}
+
+export function isLocalFileReadable(absPath: string): boolean {
+	try {
+		fs.accessSync(absPath, fs.constants.R_OK);
+		return true;
+	} catch {
+		return false;
+	}
 }

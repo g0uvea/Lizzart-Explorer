@@ -196,24 +196,54 @@ pub fn generate(
     );
     defer ctx.gpa.free(tmp_path);
 
+    const heif_tmp = try std.fmt.allocPrint(ctx.gpa, "{s}.heif.jpg", .{output});
+    defer {
+        common.deleteQuietly(ctx.io, heif_tmp);
+        ctx.gpa.free(heif_tmp);
+    }
+
     ctx.acquireWorker();
     const ok = blk: {
         defer ctx.releaseWorker();
-        if (wants_webp) {
-            if (kind == .video) {
+
+        if (kind == .video) {
+            if (wants_webp) {
                 if (encodeWebpThumb(ctx, source, tmp_path, vf, .video, "00:00:01.000") and
                     common.fileHasBytes(ctx.io, tmp_path, 64)) break :blk true;
                 break :blk encodeWebpThumb(ctx, source, tmp_path, vf, .video, "00:00:00.000");
             }
-            break :blk encodeWebpThumb(ctx, source, tmp_path, vf, kind, null);
-        } else {
-            if (kind == .video) {
-                if (encodeJpegThumb(ctx, source, tmp_path, vf, .video, "00:00:01.000") and
-                    common.fileHasBytes(ctx.io, tmp_path, 64)) break :blk true;
-                break :blk encodeJpegThumb(ctx, source, tmp_path, vf, .video, "00:00:00.000");
-            }
-            break :blk encodeJpegThumb(ctx, source, tmp_path, vf, kind, null);
+            if (encodeJpegThumb(ctx, source, tmp_path, vf, .video, "00:00:01.000") and
+                common.fileHasBytes(ctx.io, tmp_path, 64)) break :blk true;
+            break :blk encodeJpegThumb(ctx, source, tmp_path, vf, .video, "00:00:00.000");
         }
+
+        // HEIC/HEIF: decode first with libheif (`heif-convert`) since Debian Bookworm FFmpeg cannot decode tiled HEIC
+        if (common.isHeifPath(source)) {
+            if (common.decodeHeifToJpeg(ctx, source, heif_tmp, "90", 25)) {
+                const encoded = if (wants_webp)
+                    encodeWebpThumb(ctx, heif_tmp, tmp_path, vf, kind, null)
+                else
+                    encodeJpegThumb(ctx, heif_tmp, tmp_path, vf, kind, null);
+                if (encoded and common.fileHasBytes(ctx.io, tmp_path, 64)) break :blk true;
+            }
+        }
+
+        // Standard FFmpeg path
+        const direct_ok = if (wants_webp)
+            encodeWebpThumb(ctx, source, tmp_path, vf, kind, null)
+        else
+            encodeJpegThumb(ctx, source, tmp_path, vf, kind, null);
+        if (direct_ok and common.fileHasBytes(ctx.io, tmp_path, 64)) break :blk true;
+
+        // Fallback for extensionless HEIC/HEIF blobs where FFmpeg failed
+        if (!common.isHeifPath(source) and common.decodeHeifToJpeg(ctx, source, heif_tmp, "90", 25)) {
+            break :blk if (wants_webp)
+                encodeWebpThumb(ctx, heif_tmp, tmp_path, vf, kind, null)
+            else
+                encodeJpegThumb(ctx, heif_tmp, tmp_path, vf, kind, null);
+        }
+
+        break :blk false;
     };
 
     if (ok and common.fileHasBytes(ctx.io, tmp_path, 64)) {
