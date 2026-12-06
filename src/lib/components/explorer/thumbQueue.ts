@@ -152,3 +152,10 @@ export function releaseThumbSlot(el: Element): void {
 		pumpQueue();
 	}
 }
+
+export function clearPendingThumbs(): void {
+	for (const entry of pendingQueue) {
+		entry.queued = false;
+	}
+	pendingQueue.length = 0;
+}

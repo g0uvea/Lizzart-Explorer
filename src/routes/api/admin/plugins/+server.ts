@@ -10,7 +10,6 @@ export const GET: RequestHandler = async ({ locals }) => {
 	const sys = await getSystemSettings();
 	return json({
 		plugins: {
-			mc_servers: sys.plugin_mc_servers,
 			notes: sys.plugin_notes
 		}
 	});
@@ -27,9 +26,6 @@ export const PATCH: RequestHandler = async ({ locals, request, getClientAddress 
 	const db = getPool();
 	const updates: [string, string][] = [];
 
-	if (typeof body.mc_servers === 'boolean') {
-		updates.push(['plugin_mc_servers', body.mc_servers ? '1' : '0']);
-	}
 	if (typeof body.notes === 'boolean') {
 		updates.push(['plugin_notes', body.notes ? '1' : '0']);
 	}
@@ -60,7 +56,6 @@ export const PATCH: RequestHandler = async ({ locals, request, getClientAddress 
 	return json({
 		ok: true,
 		plugins: {
-			mc_servers: sys.plugin_mc_servers,
 			notes: sys.plugin_notes
 		}
 	});

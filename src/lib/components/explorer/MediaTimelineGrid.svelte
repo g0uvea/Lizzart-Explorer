@@ -131,7 +131,14 @@
 						draggable={!node.is_trashed && (node.permission === 'owner' || node.permission === 'editor')}
 						ondragstart={(e) => onNodeDragStart(e, node)}
 						ondragend={onNodeDragEnd}
-						onclick={(e) => onNodeClick(node, e)}
+						onclick={(e) => {
+							if (e.ctrlKey || e.metaKey || e.shiftKey || selectedIds.size > 0) {
+								onNodeClick(node, e);
+							} else {
+								e.stopPropagation();
+								onNodeDoubleClick(node);
+							}
+						}}
 						ondblclick={() => onNodeDoubleClick(node)}
 						oncontextmenu={(e) => onNodeContextMenu(e, node)}
 						role="button"
@@ -162,11 +169,32 @@
 
 						<!-- Top-left Selection Check & Share Badges -->
 						{#if isSelected}
-							<div class="absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full bg-accent-500 text-white shadow-md">
+							<button
+								type="button"
+								onclick={(e) => {
+									e.stopPropagation();
+									onNodeClick(node, e);
+								}}
+								class="absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full bg-accent-500 text-white shadow-md"
+								title="Desmarcar"
+								aria-label="Desmarcar {node.name}"
+							>
 								<Check class="h-3.5 w-3.5" />
-							</div>
+							</button>
 						{:else}
-							<div class="pointer-events-none absolute top-2 left-2 flex max-w-[70%] flex-wrap items-center gap-1">
+							<button
+								type="button"
+								onclick={(e) => {
+									e.stopPropagation();
+									onNodeClick(node, e);
+								}}
+								class="absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full border border-white/60 bg-black/45 text-transparent opacity-0 transition-opacity hover:border-accent-400 hover:bg-accent-500/80 hover:text-white group-hover:opacity-100 focus:opacity-100"
+								title="Selecionar"
+								aria-label="Selecionar {node.name}"
+							>
+								<Check class="h-3 w-3" />
+							</button>
+							<div class="pointer-events-none absolute top-2 left-8 flex max-w-[60%] flex-wrap items-center gap-1">
 								{#if (node.share_count ?? 0) > 0}
 									<span class="inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] text-sky-300">
 										<Users class="h-2.5 w-2.5" /> {node.share_count}

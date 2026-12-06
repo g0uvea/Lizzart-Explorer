@@ -23,25 +23,38 @@
 	let scrollHideTimer: ReturnType<typeof setTimeout> | null = null;
 	let scrollRaf: number | null = null;
 
-	function findClosestDayStop(ratio: number) {
-		const stops = timeline.dayStops;
-		if (stops.length === 0) return null;
-		let best = stops[0];
-		let bestDist = Math.abs(stops[0].ratio - ratio);
-		for (let i = 1; i < stops.length; i++) {
-			const dist = Math.abs(stops[i].ratio - ratio);
-			if (dist < bestDist) {
-				best = stops[i];
-				bestDist = dist;
+	let totalNodes = $derived(
+		timeline.allDayGroups.reduce((acc, grp) => acc + grp.items.length, 0)
+	);
+
+	function findGroupAtRatio(ratio: number) {
+		const groups = timeline.allDayGroups;
+		if (groups.length === 0) return null;
+		const targetIdx =
+			totalNodes <= 1 ? 0 : Math.min(totalNodes - 1, Math.round(ratio * (totalNodes - 1)));
+		for (let i = groups.length - 1; i >= 0; i--) {
+			if (targetIdx >= groups[i].startIndex) {
+				const offset = Math.min(groups[i].items.length - 1, targetIdx - groups[i].startIndex);
+				return {
+					group: groups[i],
+					targetIdx,
+					node: groups[i].items[offset]
+				};
 			}
 		}
-		return best;
+		return {
+			group: groups[0],
+			targetIdx: 0,
+			node: groups[0].items[0]
+		};
 	}
 
 	function syncFromScroll() {
 		if (!scrollContainer) return;
-		const maxScroll = Math.max(1, scrollContainer.scrollHeight - scrollContainer.clientHeight);
-		scrollRatio = Math.max(0, Math.min(1, scrollContainer.scrollTop / maxScroll));
+		if (!isDraggingRail) {
+			const maxScroll = Math.max(1, scrollContainer.scrollHeight - scrollContainer.clientHeight);
+			scrollRatio = Math.max(0, Math.min(1, scrollContainer.scrollTop / maxScroll));
+		}
 
 		const containerTop = scrollContainer.getBoundingClientRect().top;
 		const headers = scrollContainer.querySelectorAll<HTMLElement>('[data-timeline-day]');
@@ -90,25 +103,38 @@
 	async function jumpToRatio(ratio: number) {
 		const clamped = Math.max(0, Math.min(1, ratio));
 		pointerRatio = clamped;
-		const stop = findClosestDayStop(clamped);
-		if (!stop) return;
-		pointerLabel = stop.shortMonthLabel;
-		activeLabel = stop.shortMonthLabel;
 		scrollRatio = clamped;
 
-		if (stop.startIndex + 60 > visibleCount) {
-			onEnsureVisible(stop.startIndex + 60);
+		const hit = findGroupAtRatio(clamped);
+		if (!hit) return;
+		pointerLabel = hit.group.shortMonthLabel;
+		activeLabel = hit.group.shortMonthLabel;
+
+		const needed = Math.min(totalNodes, hit.targetIdx + 60);
+		if (needed > visibleCount) {
+			onEnsureVisible(needed);
 			await tick();
 		}
 
 		if (!scrollContainer) return;
-		const targetEl = scrollContainer.querySelector<HTMLElement>(
-			`[data-timeline-day="${stop.dayKey}"]`
-		);
-		if (targetEl) {
+
+		// Continuous proportional scroll when all items are mounted (handles single-day and multi-day libraries smoothly)
+		if (visibleCount >= totalNodes) {
+			const maxScroll = Math.max(0, scrollContainer.scrollHeight - scrollContainer.clientHeight);
+			scrollContainer.scrollTop = clamped * maxScroll;
+			return;
+		}
+
+		// When still progressively windowed, scroll directly to the target item's tile
+		const targetTile = hit.node
+			? scrollContainer.querySelector<HTMLElement>(`[data-node-id="${hit.node.id}"]`)
+			: null;
+		if (targetTile) {
 			const containerRect = scrollContainer.getBoundingClientRect();
-			const targetRect = targetEl.getBoundingClientRect();
-			const nextTop = scrollContainer.scrollTop + (targetRect.top - containerRect.top) - 8;
+			const tileRect = targetTile.getBoundingClientRect();
+			const targetViewportOffset = clamped * Math.max(0, containerRect.height - tileRect.height);
+			const nextTop =
+				scrollContainer.scrollTop + (tileRect.top - containerRect.top) - targetViewportOffset;
 			scrollContainer.scrollTop = Math.max(0, nextTop);
 		} else {
 			const maxScroll = Math.max(0, scrollContainer.scrollHeight - scrollContainer.clientHeight);
@@ -135,8 +161,8 @@
 	function onRailPointerMove(e: PointerEvent) {
 		const r = ratioFromClientY(e.clientY);
 		pointerRatio = r;
-		const stop = findClosestDayStop(r);
-		if (stop) pointerLabel = stop.shortMonthLabel;
+		const hit = findGroupAtRatio(r);
+		if (hit) pointerLabel = hit.group.shortMonthLabel;
 		if (isDraggingRail) {
 			e.preventDefault();
 			void jumpToRatio(r);
@@ -170,8 +196,8 @@
 			isHoveringRail = true;
 			const r = ratioFromClientY(e.clientY);
 			pointerRatio = r;
-			const stop = findClosestDayStop(r);
-			if (stop) pointerLabel = stop.shortMonthLabel;
+			const hit = findGroupAtRatio(r);
+			if (hit) pointerLabel = hit.group.shortMonthLabel;
 		}}
 		onpointerleave={() => {
 			if (!isDraggingRail) isHoveringRail = false;
