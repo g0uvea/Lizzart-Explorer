@@ -118,6 +118,53 @@ export function describeUserAgent(ua: string | null): string {
 	return `${browser} • ${os}`;
 }
 
+/**
+ * Content types that a browser would execute as an active document (HTML/XML/script).
+ * Serving user uploads with these types on the app origin would allow stored XSS.
+ */
+const ACTIVE_DOCUMENT_MIME_RE =
+	/^(text\/html|application\/xhtml\+xml|text\/xml|application\/xml|[a-z]+\/[a-z0-9.+-]*\+xml|text\/javascript|application\/javascript|application\/ecmascript|text\/ecmascript|application\/x-shockwave-flash)\b/i;
+
+/**
+ * Strict CSP for user-uploaded content served from the app origin: no scripts, no plugins,
+ * and an opaque sandboxed origin so even a crafted SVG/HTML file can never read cookies,
+ * call the API, or touch the parent application.
+ */
+const USER_CONTENT_CSP = [
+	"default-src 'none'",
+	"img-src 'self' data: blob:",
+	"media-src 'self' blob:",
+	"style-src 'unsafe-inline'",
+	'font-src data:',
+	"frame-ancestors 'self'",
+	'sandbox'
+].join('; ');
+
+/**
+ * Builds safe response headers for serving user-supplied files (downloads, inline previews,
+ * thumbnails, public share links). Neutralizes active document types and applies a sandbox CSP.
+ */
+export function userContentHeaders(rawMime: string | null | undefined): Record<string, string> {
+	const mime = String(rawMime || 'application/octet-stream').trim() || 'application/octet-stream';
+	const lower = mime.toLowerCase();
+
+	// PDFs must stay renderable inside the same-origin <iframe> preview (Chrome refuses to
+	// render PDFs inside a sandboxed document), and the PDF viewer does not run page script.
+	if (lower.startsWith('application/pdf')) {
+		return { 'Content-Type': 'application/pdf', 'X-Content-Type-Options': 'nosniff' };
+	}
+
+	// SVG stays an image (so <img> previews work) but is locked down by the sandbox CSP.
+	const isSvg = lower.startsWith('image/svg+xml');
+	const safeType = !isSvg && ACTIVE_DOCUMENT_MIME_RE.test(lower) ? 'text/plain; charset=utf-8' : mime;
+
+	return {
+		'Content-Type': safeType,
+		'Content-Security-Policy': USER_CONTENT_CSP,
+		'X-Content-Type-Options': 'nosniff'
+	};
+}
+
 export function applySecurityHeaders(
 	response: Response,
 	pathname: string,

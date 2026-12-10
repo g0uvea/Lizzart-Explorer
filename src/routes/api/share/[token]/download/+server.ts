@@ -1,15 +1,23 @@
+import type { Cookies } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import type { RowDataPacket } from 'mysql2/promise';
 import type fs from 'node:fs';
 import { getPool } from '$lib/server/db';
 import { verifyPassword } from '$lib/server/crypto';
 import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
+import { checkRateLimit, userContentHeaders } from '$lib/server/security';
+import { hasValidShareUnlockCookie } from '$lib/server/shareUnlock';
 
 type ResolvedShare =
 	| { ok: false; error: Response }
 	| { ok: true; row: RowDataPacket; stat: fs.Stats };
 
-async function resolvePublicShare(token: string, url: URL): Promise<ResolvedShare> {
+async function resolvePublicShare(
+	token: string,
+	url: URL,
+	cookies: Cookies,
+	clientIp: string
+): Promise<ResolvedShare> {
 	const db = getPool();
 	const [rows] = await db.query<RowDataPacket[]>(
 		`SELECT sl.*, n.name, n.mime_type, n.disk_path, n.sha256, n.is_trashed
@@ -34,10 +42,28 @@ async function resolvePublicShare(token: string, url: URL): Promise<ResolvedShar
 	}
 
 	if (row.password_hash) {
-		const password = url.searchParams.get('password') || '';
-		const ok = await verifyPassword(password, String(row.password_hash));
-		if (!ok) {
-			return { ok: false, error: new Response('Senha obrigatória ou incorreta', { status: 401 }) };
+		const passwordHash = String(row.password_hash);
+		const unlocked = await hasValidShareUnlockCookie(cookies, token, passwordHash);
+		if (!unlocked) {
+			// Legacy ?password= support, rate-limited so it can't be used to brute-force the link
+			const password = url.searchParams.get('password') || '';
+			if (!password) {
+				return { ok: false, error: new Response('Senha obrigatória', { status: 401 }) };
+			}
+			const rate = checkRateLimit(`share:${clientIp}:${token}`, 12, 5 * 60 * 1000);
+			if (!rate.allowed) {
+				return {
+					ok: false,
+					error: new Response('Muitas tentativas de senha. Aguarde alguns minutos.', {
+						status: 429,
+						headers: { 'Retry-After': String(rate.retryAfterSec) }
+					})
+				};
+			}
+			const ok = await verifyPassword(password.slice(0, 1024), passwordHash);
+			if (!ok) {
+				return { ok: false, error: new Response('Senha incorreta', { status: 401 }) };
+			}
 		}
 	}
 
@@ -51,14 +77,27 @@ async function resolvePublicShare(token: string, url: URL): Promise<ResolvedShar
 	return { ok: true, row, stat };
 }
 
-export const HEAD: RequestHandler = async ({ params, url }) => {
-	const resolved = await resolvePublicShare(params.token, url);
+function safeClientAddress(getClientAddress: () => string): string {
+	try {
+		return getClientAddress();
+	} catch {
+		return 'unknown';
+	}
+}
+
+export const HEAD: RequestHandler = async ({ params, url, cookies, getClientAddress }) => {
+	const resolved = await resolvePublicShare(
+		params.token,
+		url,
+		cookies,
+		safeClientAddress(getClientAddress)
+	);
 	if (!resolved.ok) return resolved.error;
 	const { row, stat } = resolved;
 	return new Response(null, {
 		status: 200,
 		headers: {
-			'Content-Type': String(row.mime_type || 'application/octet-stream'),
+			...userContentHeaders(row.mime_type ? String(row.mime_type) : null),
 			'Content-Length': String(stat.size),
 			'Accept-Ranges': 'bytes',
 			...(row.sha256 ? { ETag: `"${row.sha256}"` } : {})
@@ -66,8 +105,13 @@ export const HEAD: RequestHandler = async ({ params, url }) => {
 	});
 };
 
-export const GET: RequestHandler = async ({ params, url, request }) => {
-	const resolved = await resolvePublicShare(params.token, url);
+export const GET: RequestHandler = async ({ params, url, request, cookies, getClientAddress }) => {
+	const resolved = await resolvePublicShare(
+		params.token,
+		url,
+		cookies,
+		safeClientAddress(getClientAddress)
+	);
 	if (!resolved.ok) return resolved.error;
 	const { row, stat } = resolved;
 
@@ -93,7 +137,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		: `attachment; filename*=UTF-8''${encodedName}`;
 
 	const commonHeaders: Record<string, string> = {
-		'Content-Type': String(row.mime_type || 'application/octet-stream'),
+		...userContentHeaders(row.mime_type ? String(row.mime_type) : null),
 		'Accept-Ranges': 'bytes',
 		'Content-Disposition': disposition,
 		...(etag ? { ETag: etag } : {})

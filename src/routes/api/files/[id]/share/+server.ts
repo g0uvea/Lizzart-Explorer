@@ -138,12 +138,18 @@ export const POST: RequestHandler = async ({ locals, params, request, getClientA
 		const token = generateToken(24);
 		const password =
 			typeof body.password === 'string' && body.password.trim() ? body.password.trim() : null;
+		if (password && password.length > 256) {
+			return json({ error: 'A senha do link deve ter no máximo 256 caracteres.' }, { status: 400 });
+		}
 		const passwordHash = password ? await hashPassword(password) : null;
-		const expiresInHours = Number(body.expiresInHours || 0);
+		// Clamp to sane bounds (max 1 year) so absurd values can't produce invalid dates / DB errors
+		const rawHours = Number(body.expiresInHours || 0);
+		const expiresInHours = Number.isFinite(rawHours) ? Math.min(Math.max(rawHours, 0), 24 * 366) : 0;
 		const expiresAt =
 			expiresInHours > 0 ? new Date(Date.now() + expiresInHours * 60 * 60 * 1000) : null;
+		const rawMax = Math.floor(Number(body.maxDownloads || 0));
 		const maxDownloads =
-			body.maxDownloads && Number(body.maxDownloads) > 0 ? Number(body.maxDownloads) : null;
+			Number.isFinite(rawMax) && rawMax > 0 ? Math.min(rawMax, 1_000_000) : null;
 
 		await db.query(
 			`INSERT INTO share_links (id, node_id, created_by, token, password_hash, expires_at, max_downloads, is_active)

@@ -36,8 +36,8 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress }
 	if (firstName.length < 2 || lastName.length < 2) {
 		return json({ error: 'Informe Nome e Sobrenome (mín. 2 caracteres cada).' }, { status: 400 });
 	}
-	if (password.length < 6) {
-		return json({ error: 'A senha deve ter pelo menos 6 caracteres.' }, { status: 400 });
+	if (password.length < 8 || password.length > 1024) {
+		return json({ error: 'A senha deve ter entre 8 e 1024 caracteres.' }, { status: 400 });
 	}
 
 	const db = getPool();

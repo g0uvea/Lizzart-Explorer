@@ -3,6 +3,7 @@ import { getEffectivePermission } from '$lib/server/permissions';
 import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
 import { zigStreamBlob } from '$lib/server/storageClient';
 import { logAudit } from '$lib/server/auth';
+import { userContentHeaders } from '$lib/server/security';
 
 export const HEAD: RequestHandler = async ({ locals, params }) => {
 	if (!locals.user) return new Response(null, { status: 401 });
@@ -15,7 +16,7 @@ export const HEAD: RequestHandler = async ({ locals, params }) => {
 		return new Response(null, {
 			status: 200,
 			headers: {
-				'Content-Type': node.mime_type || 'application/octet-stream',
+				...userContentHeaders(node.mime_type),
 				'Content-Length': String(stat.size),
 				'Accept-Ranges': 'bytes',
 				'X-File-Size': String(stat.size),
@@ -73,7 +74,7 @@ export const GET: RequestHandler = async ({ locals, params, url, request, getCli
 	}
 
 	const commonHeaders: Record<string, string> = {
-		'Content-Type': mime,
+		...userContentHeaders(mime),
 		'Accept-Ranges': 'bytes',
 		'Content-Disposition': disposition,
 		'X-File-Size': String(fileSize),

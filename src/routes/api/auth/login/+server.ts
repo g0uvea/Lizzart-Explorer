@@ -85,6 +85,18 @@ export const POST: RequestHandler = async ({ request, url, cookies, getClientAdd
 		if (!username || !password) {
 			return json({ error: 'Informe usuário e senha.' }, { status: 400 });
 		}
+		if (password.length > 1024) {
+			return json({ error: 'Usuário ou senha inválidos.' }, { status: 401 });
+		}
+
+		// Global per-IP ceiling so one client can't spray many usernames (per-account keys alone allow it)
+		const ipRate = checkRateLimit(`login-ip:${ip}`, 40, 5 * 60 * 1000);
+		if (!ipRate.allowed) {
+			return json(
+				{ error: `Muitas tentativas de login. Aguarde ${ipRate.retryAfterSec}s e tente novamente.` },
+				{ status: 429, headers: { 'Retry-After': String(ipRate.retryAfterSec) } }
+			);
+		}
 
 		const [rows] = await db.query<RowDataPacket[]>(
 			'SELECT * FROM users WHERE username = ? LIMIT 1',

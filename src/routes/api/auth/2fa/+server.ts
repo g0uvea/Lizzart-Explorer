@@ -10,9 +10,24 @@ import {
 	verifyTotpCodeWithStep
 } from '$lib/server/totp';
 import { invalidateUserAuthCache, logAudit, revokeOtherUserSessions } from '$lib/server/auth';
+import { checkRateLimit } from '$lib/server/security';
 
 export const GET: RequestHandler = async ({ locals }) => {
 	if (!locals.user) return json({ error: 'Não autenticado.' }, { status: 401 });
+
+	const db = getPool();
+	// Never let a (CSRF-able) GET silently overwrite/disable an active 2FA secret:
+	// disabling requires DELETE with the current password.
+	const [stateRows] = await db.query<RowDataPacket[]>(
+		'SELECT totp_enabled FROM users WHERE id = ? LIMIT 1',
+		[locals.user.id]
+	);
+	if (stateRows[0]?.totp_enabled) {
+		return json(
+			{ error: 'O 2FA já está ativo. Desative-o com sua senha antes de gerar uma nova chave.' },
+			{ status: 409 }
+		);
+	}
 
 	const secret = generateBase32Secret(20);
 	const uri = buildOtpAuthUri(locals.user.username, secret);
@@ -21,9 +36,8 @@ export const GET: RequestHandler = async ({ locals }) => {
 	// Encrypt TOTP secret with AES-256-GCM (AAD bound to userId) before persisting
 	const encryptedSecret = await encryptAtRest(secret, 'totp-secret', locals.user.id);
 
-	const db = getPool();
 	await db.query(
-		'UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_last_step = NULL WHERE id = ?',
+		'UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_last_step = NULL WHERE id = ? AND totp_enabled = 0',
 		[encryptedSecret, locals.user.id]
 	);
 
@@ -33,20 +47,36 @@ export const GET: RequestHandler = async ({ locals }) => {
 export const POST: RequestHandler = async ({ locals, request, getClientAddress }) => {
 	if (!locals.user) return json({ error: 'Não autenticado.' }, { status: 401 });
 
+	const rate = checkRateLimit(`2fa-enable:${locals.user.id}`, 10, 5 * 60 * 1000);
+	if (!rate.allowed) {
+		return json(
+			{ error: `Muitas tentativas. Aguarde ${rate.retryAfterSec}s.` },
+			{ status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
+		);
+	}
+
 	const body = await request.json().catch(() => null);
 	const code = String(body?.code || '').trim();
 
 	const db = getPool();
 	const [rows] = await db.query<RowDataPacket[]>(
-		'SELECT totp_secret FROM users WHERE id = ? LIMIT 1',
+		'SELECT totp_secret, totp_enabled FROM users WHERE id = ? LIMIT 1',
 		[locals.user.id]
 	);
+	if (rows[0]?.totp_enabled) {
+		return json({ error: 'O 2FA já está ativo nesta conta.' }, { status: 409 });
+	}
 	const storedSecret = rows[0]?.totp_secret ? String(rows[0].totp_secret) : null;
 	if (!storedSecret) {
 		return json({ error: 'Inicie a configuração do 2FA primeiro.' }, { status: 400 });
 	}
 
-	const plainSecret = await decryptAtRest(storedSecret, 'totp-secret', locals.user.id);
+	let plainSecret: string;
+	try {
+		plainSecret = await decryptAtRest(storedSecret, 'totp-secret', locals.user.id);
+	} catch {
+		return json({ error: 'Chave 2FA inválida. Gere uma nova chave.' }, { status: 400 });
+	}
 	const check = verifyTotpCodeWithStep(plainSecret, code);
 	if (!check.valid) {
 		return json({ error: 'Código de 6 dígitos inválido. Tente novamente.' }, { status: 400 });
@@ -73,8 +103,16 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress }
 export const DELETE: RequestHandler = async ({ locals, request, getClientAddress }) => {
 	if (!locals.user) return json({ error: 'Não autenticado.' }, { status: 401 });
 
+	const rate = checkRateLimit(`2fa-disable:${locals.user.id}`, 8, 5 * 60 * 1000);
+	if (!rate.allowed) {
+		return json(
+			{ error: `Muitas tentativas. Aguarde ${rate.retryAfterSec}s.` },
+			{ status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
+		);
+	}
+
 	const body = await request.json().catch(() => null);
-	const password = String(body?.password || '');
+	const password = String(body?.password || '').slice(0, 1024);
 
 	const db = getPool();
 	const [rows] = await db.query<RowDataPacket[]>(

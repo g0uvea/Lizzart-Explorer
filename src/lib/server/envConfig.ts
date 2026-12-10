@@ -13,7 +13,9 @@ export function getConfigDir(): string {
 	return path.dirname(getEnvFilePath());
 }
 
-function formatEnvValue(val: string): string {
+function formatEnvValue(rawVal: string): string {
+	// Strip CR/LF/NUL so a value can never inject extra KEY=VALUE lines into the .env file
+	const val = rawVal.replace(/[\r\n\u0000]/g, '');
 	if (/[\s#"'\\]/.test(val)) {
 		return `"${val.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 	}
