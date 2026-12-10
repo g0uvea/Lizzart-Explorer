@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '$lib/server/db';
 import { hashPassword, verifyPassword } from '$lib/server/crypto';
+import { checkRateLimit } from '$lib/server/security';
 import {
 	invalidateUserAuthCache,
 	logAudit,
@@ -21,8 +22,15 @@ export const PATCH: RequestHandler = async ({ locals, request, getClientAddress 
 
 	if (body.currentPassword && body.newPassword) {
 		const newPassword = String(body.newPassword);
-		if (newPassword.length < 8) {
-			return json({ error: 'A nova senha deve ter pelo menos 8 caracteres.' }, { status: 400 });
+		if (newPassword.length < 8 || newPassword.length > 1024) {
+			return json({ error: 'A nova senha deve ter entre 8 e 1024 caracteres.' }, { status: 400 });
+		}
+		const pwRate = checkRateLimit(`pwchange:${locals.user.id}`, 8, 5 * 60 * 1000);
+		if (!pwRate.allowed) {
+			return json(
+				{ error: `Muitas tentativas. Aguarde ${pwRate.retryAfterSec}s.` },
+				{ status: 429, headers: { 'Retry-After': String(pwRate.retryAfterSec) } }
+			);
 		}
 		const [rows] = await db.query<RowDataPacket[]>(
 			'SELECT password_hash FROM users WHERE id = ? LIMIT 1',
@@ -52,9 +60,9 @@ export const PATCH: RequestHandler = async ({ locals, request, getClientAddress 
 	}
 
 	const firstName =
-		body.first_name !== undefined ? String(body.first_name).trim() : locals.user.first_name;
+		body.first_name !== undefined ? String(body.first_name).trim().slice(0, 80) : locals.user.first_name;
 	const lastName =
-		body.last_name !== undefined ? String(body.last_name).trim() : locals.user.last_name;
+		body.last_name !== undefined ? String(body.last_name).trim().slice(0, 80) : locals.user.last_name;
 	const avatarColor =
 		typeof body.avatar_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.avatar_color)
 			? body.avatar_color

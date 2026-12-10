@@ -51,7 +51,7 @@ export const POST: RequestHandler = async ({ request, url, cookies, getClientAdd
 	if (firstName.length < 2 || lastName.length < 2) {
 		return json({ error: 'Informe Nome e Sobrenome (mínimo 2 caracteres cada).' }, { status: 400 });
 	}
-	if (password.length < 8) {
+	if (password.length < 8 || password.length > 1024) {
 		return json({ error: 'A senha do administrador deve ter pelo menos 8 caracteres.' }, { status: 400 });
 	}
 

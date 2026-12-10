@@ -2106,7 +2106,7 @@
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 				<div>
 					<label for="cp" class="mb-1 block text-xs text-slate-400">Senha inicial</label>
-					<input id="cp" type="password" required minlength={6} bind:value={newPassword} class="w-full rounded-xl border border-[#233047] bg-[#0b101b] px-3 py-2 text-sm text-white outline-none focus:border-accent-500" />
+					<input id="cp" type="password" required minlength={8} autocomplete="new-password" bind:value={newPassword} class="w-full rounded-xl border border-[#233047] bg-[#0b101b] px-3 py-2 text-sm text-white outline-none focus:border-accent-500" />
 				</div>
 				<div>
 					<label for="cr" class="mb-1 block text-xs text-slate-400">Cargo</label>
@@ -2176,7 +2176,7 @@
 
 			<div>
 				<label for="epw" class="mb-1 block text-xs text-slate-400">Redefinir senha (opcional)</label>
-				<input id="epw" type="password" minlength={6} bind:value={editNewPass} placeholder="Deixe em branco para manter" class="w-full rounded-xl border border-[#233047] bg-[#0b101b] px-3.5 py-2 text-sm text-white outline-none focus:border-accent-500" />
+				<input id="epw" type="password" minlength={8} autocomplete="new-password" bind:value={editNewPass} placeholder="Deixe em branco para manter" class="w-full rounded-xl border border-[#233047] bg-[#0b101b] px-3.5 py-2 text-sm text-white outline-none focus:border-accent-500" />
 			</div>
 
 			<div class="flex justify-end gap-2 pt-2">

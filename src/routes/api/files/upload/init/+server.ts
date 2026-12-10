@@ -36,7 +36,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 			? body.workspaceId.trim()
 			: null;
 
-	if (!rawName || totalBytes < 0 || !fingerprint) {
+	if (!rawName || !Number.isSafeInteger(totalBytes) || totalBytes < 0 || !fingerprint) {
 		return json({ error: 'Metadados de upload inválidos.' }, { status: 400 });
 	}
 

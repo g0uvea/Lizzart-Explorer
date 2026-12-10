@@ -330,9 +330,97 @@
 		goto(qs ? `/?${qs}` : '/');
 	}
 
+	// ---- Touch devices: long-press to select, tap to toggle while selecting ----
+	// Phones/tablets have no Ctrl/Shift, so without this there is no way to multi-select.
+	let selectionMode = $state(false);
+	// Native HTML5 drag on touch screens hijacks long-press (Android) — only enable it for mouse/pen
+	let coarsePointer = $state(false);
+	$effect(() => {
+		if (typeof window === 'undefined' || !window.matchMedia) return;
+		const mq = window.matchMedia('(pointer: coarse)');
+		coarsePointer = mq.matches;
+		const onChange = () => (coarsePointer = mq.matches);
+		mq.addEventListener?.('change', onChange);
+		return () => mq.removeEventListener?.('change', onChange);
+	});
+	let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+	let longPressOrigin: { x: number; y: number } | null = null;
+	let suppressNextClick = false;
+
+	$effect(() => {
+		if (selectedIds.size === 0) selectionMode = false;
+	});
+
+	function isTouchLike(e?: Event): boolean {
+		if (e && (e as PointerEvent).pointerType === 'touch') return true;
+		if (typeof window === 'undefined') return false;
+		return window.innerWidth < 640 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+	}
+
+	function cancelLongPress() {
+		if (longPressTimer) clearTimeout(longPressTimer);
+		longPressTimer = null;
+		longPressOrigin = null;
+	}
+
+	function beginTouchSelection(node: StorageNode) {
+		cancelLongPress();
+		suppressNextClick = true;
+		selectionMode = true;
+		contextMenu = null;
+		const next = new Set(selectedIds);
+		next.add(node.id);
+		selectedIds = next;
+		lastClickedId = node.id;
+		try {
+			navigator.vibrate?.(12);
+		} catch {
+			// vibration unsupported
+		}
+	}
+
+	function onNodePointerDown(e: PointerEvent, node: StorageNode) {
+		suppressNextClick = false;
+		if (e.pointerType !== 'touch') return;
+		cancelLongPress();
+		longPressOrigin = { x: e.clientX, y: e.clientY };
+		longPressTimer = setTimeout(() => beginTouchSelection(node), 480);
+	}
+
+	function onNodePointerMove(e: PointerEvent) {
+		if (!longPressOrigin) return;
+		if (Math.hypot(e.clientX - longPressOrigin.x, e.clientY - longPressOrigin.y) > 10) {
+			cancelLongPress();
+		}
+	}
+
+	function selectAllVisible() {
+		selectedIds = new Set(nodes.map((n) => n.id));
+	}
+
+	function clearSelection() {
+		selectedIds = new Set();
+		selectionMode = false;
+	}
+
 	function handleNodeClick(node: StorageNode, e: MouseEvent) {
 		e.stopPropagation();
 		contextMenu = null;
+
+		if (suppressNextClick) {
+			suppressNextClick = false;
+			return;
+		}
+
+		// While in touch selection mode, taps toggle items instead of opening them
+		if (selectionMode && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+			const next = new Set(selectedIds);
+			if (next.has(node.id)) next.delete(node.id);
+			else next.add(node.id);
+			selectedIds = next;
+			lastClickedId = node.id;
+			return;
+		}
 
 		if (e.shiftKey && lastClickedId) {
 			const idxA = nodes.findIndex((n) => n.id === lastClickedId);
@@ -355,9 +443,8 @@
 			return;
 		}
 
-		// Touch / small screen convenience: single tap on a folder opens it directly if already selected or on touch viewport
-		const isTouchSmall = typeof window !== 'undefined' && window.innerWidth < 640;
-		if (isTouchSmall && !node.is_trashed) {
+		// Touch devices (phones AND tablets): a single tap opens, since double-tap is unreliable there
+		if (isTouchLike(e) && !node.is_trashed) {
 			if (node.type === 'folder') {
 				openFolder(node.id);
 				return;
@@ -690,6 +777,12 @@
 		e.preventDefault();
 		e.stopPropagation();
 
+		if (targetNode && (e as PointerEvent).pointerType === 'touch') {
+			beginTouchSelection(targetNode);
+			return;
+		}
+		if (suppressNextClick) return;
+
 		if (targetNode && !selectedIds.has(targetNode.id)) {
 			selectedIds = new Set([targetNode.id]);
 			lastClickedId = targetNode.id;
@@ -741,7 +834,7 @@
 
 		if (e.key === 'Escape') {
 			contextMenu = null;
-			selectedIds = new Set();
+			clearSelection();
 		} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
 			e.preventDefault();
 			selectedIds = new Set(nodes.map((n) => n.id));
@@ -1439,6 +1532,49 @@
 			</div>
 		</div>
 
+		{#if selectedIds.size > 0 && (selectionMode || selectedIds.size > 1)}
+			<div
+				class="mb-2 flex shrink-0 items-center gap-1.5 rounded-xl border border-accent-500/30 bg-accent-500/10 px-1.5 py-1 text-xs"
+				role="toolbar"
+				aria-label="Itens selecionados"
+			>
+				<button
+					type="button"
+					onclick={clearSelection}
+					class="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-300 hover:bg-[#19253c] hover:text-white"
+					aria-label="Limpar seleção"
+					title="Limpar seleção (Esc)"
+				>
+					<X class="h-4 w-4" />
+				</button>
+				<span class="font-semibold text-accent-200">
+					{selectedIds.size} {selectedIds.size === 1 ? 'selecionado' : 'selecionados'}
+				</span>
+				<div class="ml-auto flex items-center gap-1">
+					{#if selectedIds.size < nodes.length}
+						<button
+							type="button"
+							onclick={selectAllVisible}
+							class="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-slate-200 hover:bg-[#19253c]"
+						>
+							<CheckSquare class="h-3.5 w-3.5" />
+							<span class="hidden sm:inline">Selecionar tudo</span>
+							<span class="sm:hidden">Tudo</span>
+						</button>
+					{/if}
+					{#if selectedNodes.length > 0}
+						<button
+							type="button"
+							onclick={(e) => openMenuFromButton(e, selectedNodes[0])}
+							class="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-accent-600 px-3 font-semibold text-white hover:bg-accent-500"
+						>
+							<MoreVertical class="h-3.5 w-3.5" /> Ações
+						</button>
+					{/if}
+				</div>
+			</div>
+		{/if}
+
 		<!-- BOUNDED CONTENT AREA (wrapped so the Google Photos timeline rail stays pinned inside) -->
 		<div class="relative flex min-h-0 min-w-0 flex-1">
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -1569,7 +1705,7 @@
 							(cat === 'image' || cat === 'video')}
 						<div
 							data-node-id={node.id}
-							draggable={!node.is_trashed && (node.permission === 'owner' || node.permission === 'editor')}
+							draggable={!coarsePointer && !node.is_trashed && (node.permission === 'owner' || node.permission === 'editor')}
 							ondragstart={(e) => onNodeDragStart(e, node)}
 							ondragend={onNodeDragEnd}
 							ondragover={(e) => onFolderDragOver(e, node)}
@@ -1585,12 +1721,17 @@
 							onclick={(e) => handleNodeClick(node, e)}
 							ondblclick={() => handleNodeDoubleClick(node)}
 							oncontextmenu={(e) => openContextMenu(e, node)}
+							onpointerdown={(e) => onNodePointerDown(e, node)}
+							onpointermove={onNodePointerMove}
+							onpointerup={cancelLongPress}
+							onpointercancel={cancelLongPress}
+							onpointerleave={cancelLongPress}
 							role="button"
 							tabindex="0"
 							onkeydown={(e) => {
 								if (e.key === 'Enter') handleNodeDoubleClick(node);
 							}}
-							class="lizzart-grid-card group flex min-w-0 flex-col overflow-hidden rounded-2xl border transition-colors {isDragging
+							class="lizzart-grid-card group flex min-w-0 flex-col [-webkit-touch-callout:none] overflow-hidden rounded-2xl border transition-colors {isDragging
 								? 'opacity-45'
 								: ''} {isDropTarget
 								? 'scale-[1.02] border-accent-400 bg-accent-500/20 shadow-2xl ring-2 ring-accent-400'
@@ -1711,7 +1852,7 @@
 								{@const isDropTarget = dropHoverFolderId === node.id}
 								<tr
 									data-node-id={node.id}
-									draggable={!node.is_trashed && (node.permission === 'owner' || node.permission === 'editor')}
+									draggable={!coarsePointer && !node.is_trashed && (node.permission === 'owner' || node.permission === 'editor')}
 									ondragstart={(e) => onNodeDragStart(e, node)}
 									ondragend={onNodeDragEnd}
 									ondragover={(e) => onFolderDragOver(e, node)}
@@ -1727,7 +1868,12 @@
 									onclick={(e) => handleNodeClick(node, e)}
 									ondblclick={() => handleNodeDoubleClick(node)}
 									oncontextmenu={(e) => openContextMenu(e, node)}
-									class="lizzart-list-row transition-colors {isDragging ? 'opacity-45' : ''} {isDropTarget
+									onpointerdown={(e) => onNodePointerDown(e, node)}
+									onpointermove={onNodePointerMove}
+									onpointerup={cancelLongPress}
+									onpointercancel={cancelLongPress}
+									onpointerleave={cancelLongPress}
+									class="lizzart-list-row transition-colors [-webkit-touch-callout:none] {isDragging ? 'opacity-45' : ''} {isDropTarget
 										? 'bg-accent-500/25 ring-1 ring-inset ring-accent-400'
 										: isSelected
 											? 'bg-accent-500/15'

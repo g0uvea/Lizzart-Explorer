@@ -41,8 +41,9 @@
 		const cat = getFileCategory('file', share.mime_type, share.name);
 		if (isMarkdownFile || cat === 'code') {
 			try {
-				const url = `/api/share/${token}/download?inline=1${password ? `&password=${encodeURIComponent(password)}` : ''}`;
-				const res = await fetch(url);
+				const res = await fetch(`/api/share/${token}/download?inline=1`, {
+					credentials: 'same-origin'
+				});
 				if (res.ok) {
 					textContent = await res.text();
 				}
@@ -92,18 +93,19 @@
 				passwordError = data.error || 'Senha incorreta.';
 			} else {
 				unlocked = true;
+				password = '';
 			}
+		} catch {
+			passwordError = 'Falha de conexão. Tente novamente.';
 		} finally {
 			verifying = false;
 		}
 	}
 
-	let downloadUrl = $derived(
-		`/api/share/${token}/download${password ? `?password=${encodeURIComponent(password)}` : ''}`
-	);
-	let inlineUrl = $derived(
-		`/api/share/${token}/download?inline=1${password ? `&password=${encodeURIComponent(password)}` : ''}`
-	);
+	// The password is verified once via POST; the server then sets an HttpOnly unlock cookie
+	// scoped to this share, so the password never appears in URLs, history or server logs.
+	let downloadUrl = $derived(`/api/share/${token}/download`);
+	let inlineUrl = $derived(`/api/share/${token}/download?inline=1`);
 	let category = $derived(
 		share ? getFileCategory('file', share.mime_type, share.name) : 'other'
 	);

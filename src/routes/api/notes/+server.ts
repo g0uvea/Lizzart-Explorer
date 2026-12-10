@@ -143,6 +143,9 @@ export const POST: RequestHandler = async ({ locals, request, getClientAddress }
 			: `# ${cleanTitle}\n\nComece a escrever sua anotação em **Markdown** aqui...\n`;
 
 	const buf = Buffer.from(initialContent, 'utf8');
+	if (buf.byteLength > 10 * 1024 * 1024) {
+		return json({ error: 'A anotação excede o tamanho máximo de 10 MB.' }, { status: 413 });
+	}
 	const ws = membership.workspace;
 	if (ws.quota_bytes >= 0 && ws.used_bytes + buf.byteLength > ws.quota_bytes) {
 		return json({ error: 'Cota de armazenamento da workspace excedida.' }, { status: 413 });

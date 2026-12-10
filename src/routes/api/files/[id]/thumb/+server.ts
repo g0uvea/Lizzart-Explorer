@@ -4,6 +4,7 @@ import { getEffectivePermission } from '$lib/server/permissions';
 import { getOrCreateSquareThumbnail } from '$lib/server/thumbnails';
 import { createFileReadStream, getFileStat, nodeStreamToWebStream } from '$lib/server/storage';
 import { getFileCategory, needsWebImagePreview } from '$lib/utils';
+import { userContentHeaders } from '$lib/server/security';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
 	if (!locals.user) {
@@ -27,7 +28,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 		return new Response(nodeStreamToWebStream(stream), {
 			status: 200,
 			headers: {
-				'Content-Type': 'image/svg+xml',
+				...userContentHeaders('image/svg+xml'),
 				'Content-Length': String(stat.size),
 				'Cache-Control': 'private, max-age=86400'
 			}
@@ -62,7 +63,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 		return new Response(nodeStreamToWebStream(stream), {
 			status: 200,
 			headers: {
-				'Content-Type': node.mime_type || 'image/jpeg',
+				...userContentHeaders(node.mime_type || 'image/jpeg'),
 				'Content-Length': String(stat.size),
 				'Cache-Control': 'private, max-age=3600'
 			}

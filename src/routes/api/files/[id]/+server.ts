@@ -4,7 +4,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '$lib/server/db';
 import { collectDescendantNodeIds, getEffectivePermission } from '$lib/server/permissions';
 import { deleteDiskBlobIfUnreferenced, sanitizeFileName } from '$lib/server/storage';
-import { recalculateWorkspaceUsedBytes } from '$lib/server/workspaces';
+import { getWorkspaceMembership, recalculateWorkspaceUsedBytes } from '$lib/server/workspaces';
 import { logAudit } from '$lib/server/auth';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
@@ -120,6 +120,9 @@ export const PATCH: RequestHandler = async ({ locals, params, request, getClient
 		if (permission !== 'owner' && permission !== 'editor') {
 			return json({ error: 'Sem permissão para renomear.' }, { status: 403 });
 		}
+		if (!body.name.trim()) {
+			return json({ error: 'O nome não pode ficar vazio.' }, { status: 400 });
+		}
 		const cleanName = sanitizeFileName(body.name);
 		await db.query('UPDATE storage_nodes SET name = ? WHERE id = ?', [cleanName, node.id]);
 		await logAudit({
@@ -147,17 +150,26 @@ export const PATCH: RequestHandler = async ({ locals, params, request, getClient
 		}
 
 		if (newParentId) {
-			const [pRows] = await db.query<RowDataPacket[]>(
-				`SELECT id, workspace_id, type, is_trashed FROM storage_nodes WHERE id = ? LIMIT 1`,
-				[newParentId]
+			const { node: target, permission: targetPerm } = await getEffectivePermission(
+				locals.user,
+				newParentId
 			);
 			if (
-				pRows.length === 0 ||
-				String(pRows[0].workspace_id) !== node.workspace_id ||
-				pRows[0].type !== 'folder' ||
-				pRows[0].is_trashed
+				!target ||
+				target.workspace_id !== node.workspace_id ||
+				target.type !== 'folder' ||
+				target.is_trashed ||
+				target.is_note
 			) {
 				return json({ error: 'Pasta de destino inválida nesta workspace.' }, { status: 400 });
+			}
+			// The user must also be allowed to write into the destination (users with access only to a
+			// shared sub-folder must not be able to move items elsewhere in someone else's workspace).
+			if (targetPerm !== 'owner' && targetPerm !== 'editor') {
+				return json(
+					{ error: 'Sem permissão de escrita na pasta de destino.' },
+					{ status: 403 }
+				);
 			}
 
 			if (node.type === 'folder') {
@@ -168,6 +180,15 @@ export const PATCH: RequestHandler = async ({ locals, params, request, getClient
 						{ status: 400 }
 					);
 				}
+			}
+		} else {
+			// Moving to the workspace root requires write access to the workspace itself
+			const membership = await getWorkspaceMembership(locals.user.id, node.workspace_id);
+			if (!membership || membership.role === 'viewer') {
+				return json(
+					{ error: 'Sem permissão para mover itens para a raiz desta workspace.' },
+					{ status: 403 }
+				);
 			}
 		}
 

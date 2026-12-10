@@ -11,6 +11,8 @@ import {
 } from '$lib/server/workspaces';
 import { logAudit } from '$lib/server/auth';
 
+const MAX_EDITED_IMAGE_BYTES = 200 * 1024 * 1024;
+
 export const POST: RequestHandler = async ({ locals, params, request, getClientAddress }) => {
 	if (!locals.user) return json({ error: 'Não autenticado.' }, { status: 401 });
 
@@ -26,6 +28,12 @@ export const POST: RequestHandler = async ({ locals, params, request, getClientA
 
 	if (!(file instanceof File)) {
 		return json({ error: 'Imagem recortada inválida.' }, { status: 400 });
+	}
+	if (file.size > MAX_EDITED_IMAGE_BYTES) {
+		return json({ error: 'Imagem editada muito grande (máximo 200 MB).' }, { status: 413 });
+	}
+	if (mode !== 'replace' && mode !== 'copy') {
+		return json({ error: 'Modo inválido.' }, { status: 400 });
 	}
 	if (mode === 'replace' && permission !== 'owner' && permission !== 'editor') {
 		return json({ error: 'Sem permissão para substituir o arquivo original.' }, { status: 403 });
@@ -60,7 +68,9 @@ export const POST: RequestHandler = async ({ locals, params, request, getClientA
 		);
 	}
 
-	const outMime = file.type || 'image/png';
+	// Never trust the client-declared type: only raster formats produced by the cropper are stored
+	const outMime =
+		file.type === 'image/webp' || file.type === 'image/jpeg' ? file.type : 'image/png';
 	const ext = outMime === 'image/webp' ? '.webp' : outMime === 'image/jpeg' ? '.jpg' : '.png';
 	const baseNoExt = node.name.replace(/\.[^.]+$/, '');
 	const newName = `${baseNoExt}${ext}`;

@@ -25,6 +25,15 @@ export const PATCH: RequestHandler = async ({ locals, params, request, getClient
 		);
 	}
 
+	if (typeof body.new_password === 'string' && body.new_password.length > 0) {
+		if (body.new_password.length < 8 || body.new_password.length > 1024) {
+			return json(
+				{ error: 'A nova senha deve ter entre 8 e 1024 caracteres.' },
+				{ status: 400 }
+			);
+		}
+	}
+
 	const updates: string[] = [];
 	const values: unknown[] = [];
 
@@ -47,7 +56,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request, getClient
 			updates.push('failed_login_count = 0, locked_until = NULL');
 		}
 	}
-	if (typeof body.new_password === 'string' && body.new_password.length >= 6) {
+	if (typeof body.new_password === 'string' && body.new_password.length >= 8) {
 		const hash = await hashPassword(body.new_password);
 		updates.push('password_hash = ?');
 		values.push(hash);
@@ -63,7 +72,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request, getClient
 	values.push(targetId);
 	await db.query(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, values);
 
-	if (body.is_active === false || (typeof body.new_password === 'string' && body.new_password.length >= 6)) {
+	if (body.is_active === false || (typeof body.new_password === 'string' && body.new_password.length >= 8)) {
 		await db.query('DELETE FROM sessions WHERE user_id = ?', [targetId]);
 	}
 	invalidateUserAuthCache(targetId);

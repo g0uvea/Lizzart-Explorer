@@ -3,7 +3,8 @@ import type { RequestHandler } from './$types';
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '$lib/server/db';
 import { verifyPassword } from '$lib/server/crypto';
-import { checkRateLimit } from '$lib/server/security';
+import { checkRateLimit, isRequestSecure } from '$lib/server/security';
+import { issueShareUnlockCookie } from '$lib/server/shareUnlock';
 
 export const GET: RequestHandler = async ({ params }) => {
 	const db = getPool();
@@ -56,7 +57,7 @@ export const GET: RequestHandler = async ({ params }) => {
 	});
 };
 
-export const POST: RequestHandler = async ({ params, request, getClientAddress }) => {
+export const POST: RequestHandler = async ({ params, request, url, cookies, getClientAddress }) => {
 	const rate = checkRateLimit(`share:${getClientAddress()}:${params.token}`, 12, 5 * 60 * 1000);
 	if (!rate.allowed) {
 		return json(
@@ -65,7 +66,7 @@ export const POST: RequestHandler = async ({ params, request, getClientAddress }
 		);
 	}
 	const body = await request.json().catch(() => null);
-	const password = String(body?.password || '');
+	const password = String(body?.password || '').slice(0, 1024);
 
 	const db = getPool();
 	const [rows] = await db.query<RowDataPacket[]>(
@@ -82,6 +83,12 @@ export const POST: RequestHandler = async ({ params, request, getClientAddress }
 		if (!valid) {
 			return json({ error: 'Senha incorreta.' }, { status: 401 });
 		}
+		await issueShareUnlockCookie(
+			cookies,
+			params.token,
+			String(rows[0].password_hash),
+			isRequestSecure(request, url)
+		);
 	}
 
 	return json({ ok: true });

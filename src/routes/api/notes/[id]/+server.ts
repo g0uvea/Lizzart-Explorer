@@ -13,6 +13,8 @@ import {
 import { recalculateWorkspaceUsedBytes } from '$lib/server/workspaces';
 import { logAudit } from '$lib/server/auth';
 
+const MAX_NOTE_BYTES = 10 * 1024 * 1024;
+
 function stripMdExt(name: string): string {
 	return name.replace(/\.md$/i, '');
 }
@@ -113,6 +115,19 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
 
 	if (typeof body.content === 'string') {
 		const buf = Buffer.from(body.content, 'utf8');
+		if (buf.byteLength > MAX_NOTE_BYTES) {
+			return json({ error: 'A anotação excede o tamanho máximo de 10 MB.' }, { status: 413 });
+		}
+		const [wsRows] = await db.query<RowDataPacket[]>(
+			'SELECT quota_bytes, used_bytes FROM workspaces WHERE id = ? LIMIT 1',
+			[node.workspace_id]
+		);
+		const quota = Number(wsRows[0]?.quota_bytes ?? -1);
+		const used = Number(wsRows[0]?.used_bytes ?? 0);
+		const delta = buf.byteLength - Number(node.size_bytes ?? 0);
+		if (quota >= 0 && delta > 0 && used + delta > quota) {
+			return json({ error: 'Cota de armazenamento da workspace excedida.' }, { status: 413 });
+		}
 		const blob = await saveBufferAsBlob(buf, {
 			workspaceId: node.workspace_id,
 			fileName: nextName
