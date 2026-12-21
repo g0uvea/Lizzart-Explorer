@@ -31,6 +31,8 @@ export type TransferStatus =
 
 export type NetworkStability = 'default' | 'stable' | 'ultra' | 'unstable';
 
+export type UploadConflictMode = 'keep' | 'overwrite' | 'copy';
+
 export interface TransferItem {
 	id: string;
 	kind: 'upload' | 'download';
@@ -48,6 +50,7 @@ export interface TransferItem {
 	workspaceId?: string;
 	workspaceName?: string;
 	fingerprint?: string;
+	conflictMode?: UploadConflictMode;
 	// Internal handles
 	file?: File;
 	parentId?: string | null;
@@ -344,26 +347,39 @@ class TransferManager {
 		files: File[],
 		workspaceId: string,
 		parentId: string | null,
-		onComplete?: () => void
+		onComplete?: () => void,
+		conflictMode: UploadConflictMode = 'keep'
 	) {
 		for (const file of files) {
-			const fp = `${file.name}::${file.size}::${file.lastModified}`;
+			const baseFp = `${file.name}::${file.size}::${file.lastModified}`;
 			// If user dropped/selected the exact same file as a recovered interrupted upload, resume it directly!
 			const recovered = this.items.find(
 				(i) =>
 					i.kind === 'upload' &&
 					i.status === 'needs_file' &&
 					i.workspaceId === workspaceId &&
-					(i.fingerprint === fp || (i.fileName === file.name && i.totalBytes === file.size))
+					(i.fingerprint === baseFp || (i.fileName === file.name && i.totalBytes === file.size))
 			);
 			if (recovered) {
 				recovered.file = file;
 				recovered.onComplete = onComplete;
+				recovered.conflictMode = conflictMode;
 				recovered.status = 'queued';
 				continue;
 			}
 
 			const id = `up-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+			const hasDuplicateActiveFp = this.items.some(
+				(i) =>
+					i.kind === 'upload' &&
+					(i.status === 'active' ||
+						i.status === 'queued' ||
+						i.status === 'paused' ||
+						i.status === 'retrying') &&
+					i.fingerprint === baseFp
+			);
+			const fp = hasDuplicateActiveFp ? `${baseFp}::${id}` : baseFp;
+
 			const item: TransferItem = {
 				id,
 				kind: 'upload',
@@ -379,6 +395,7 @@ class TransferManager {
 				workspaceId,
 				parentId,
 				fingerprint: fp,
+				conflictMode,
 				file,
 				stepIndex: 0,
 				speedHistory: [],
@@ -509,7 +526,8 @@ class TransferManager {
 					totalBytes: file.size,
 					workspaceId: item.workspaceId,
 					parentId: item.parentId ?? null,
-					fingerprint
+					fingerprint,
+					conflictMode: item.conflictMode ?? 'keep'
 				})
 			});
 			const initData = await initRes.json();
@@ -617,7 +635,9 @@ class TransferManager {
 
 			// 3. Finalize file atomically on server
 			const compRes = await fetch(`/api/files/upload/${item.uploadId}/complete`, {
-				method: 'POST'
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ conflictMode: item.conflictMode ?? 'keep' })
 			});
 			const compData = await compRes.json();
 			if (!compRes.ok) {
@@ -627,9 +647,17 @@ class TransferManager {
 				return;
 			}
 
+			if (compData?.file?.name) {
+				item.fileName = String(compData.file.name);
+			}
+
 			item.status = 'done';
 			item.transferredBytes = file.size;
-			toast.success(`"${file.name}" enviado com integridade 100% verificada!`);
+			toast.success(
+				compData?.overwritten
+					? `"${item.fileName}" sobrescrito com sucesso!`
+					: `"${item.fileName}" enviado com integridade 100% verificada!`
+			);
 			item.onComplete?.();
 		} catch (err) {
 			if (this.isStopped(item)) return;
