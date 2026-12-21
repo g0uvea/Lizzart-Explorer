@@ -5,7 +5,7 @@
 	import type { BreadcrumbItem, StorageNode } from '$lib/types';
 	import { quotaStore } from '$lib/stores/quota.svelte';
 	import { workspaceStore } from '$lib/stores/workspace.svelte';
-	import { transferManager } from '$lib/stores/transfers.svelte';
+	import { transferManager, type UploadConflictMode } from '$lib/stores/transfers.svelte';
 	import { dragStore, LIZZART_DRAG_MIME } from '$lib/stores/drag.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { dialog } from '$lib/stores/dialog.svelte';
@@ -16,6 +16,7 @@
 	import MediaTimelineGrid from '$lib/components/explorer/MediaTimelineGrid.svelte';
 	import MediaTimelineScrubber from '$lib/components/explorer/MediaTimelineScrubber.svelte';
 	import AudioPlaylistsView from '$lib/components/explorer/AudioPlaylistsView.svelte';
+	import UploadConflictModal from '$lib/components/explorer/UploadConflictModal.svelte';
 	import { buildMediaTimeline } from '$lib/components/explorer/timeline';
 	import { clearPendingThumbs } from '$lib/components/explorer/thumbQueue';
 	import {
@@ -935,6 +936,58 @@
 		return promise;
 	}
 
+	let uploadConflictState = $state<{
+		duplicateCount: number;
+		totalCount: number;
+		conflictNames: string[];
+		resolve: (action: 'overwrite' | 'copy' | 'cancel') => void;
+	} | null>(null);
+
+	async function resolveUploadConflicts(
+		targetWsId: string,
+		checkItems: Array<{ parentId: string | null; fileName: string }>,
+		totalCount: number
+	): Promise<UploadConflictMode | null> {
+		if (checkItems.length === 0) return 'keep';
+
+		try {
+			const res = await fetch('/api/files/upload/check-conflicts', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					workspaceId: targetWsId || null,
+					items: checkItems
+				})
+			});
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				toast.error(data.error || 'Falha ao verificar arquivos repetidos.');
+				return null;
+			}
+
+			const conflicts = Array.isArray(data.conflicts)
+				? (data.conflicts as Array<{ fileName: string }>)
+				: [];
+			if (conflicts.length === 0) return 'keep';
+
+			const action = await new Promise<'overwrite' | 'copy' | 'cancel'>((resolve) => {
+				uploadConflictState = {
+					duplicateCount: conflicts.length,
+					totalCount,
+					conflictNames: conflicts.map((c) => c.fileName),
+					resolve
+				};
+			});
+			uploadConflictState = null;
+
+			if (action === 'cancel') return null;
+			return action;
+		} catch {
+			toast.error('Erro de conexão ao verificar arquivos repetidos.');
+			return null;
+		}
+	}
+
 	async function uploadStructuredFiles(
 		items: Array<{ file: File; relDir: string }>,
 		extraDirs: string[] = []
@@ -947,6 +1000,19 @@
 		}
 		const targetWsId = activeWsId || '';
 		const rootParentId = parentId;
+
+		const rootItems = items.filter((i) => !i.relDir);
+		let conflictMode: UploadConflictMode = 'keep';
+		if (rootItems.length > 0) {
+			const resolved = await resolveUploadConflicts(
+				targetWsId,
+				rootItems.map((i) => ({ parentId: rootParentId, fileName: i.file.name })),
+				rootItems.length
+			);
+			if (!resolved) return;
+			conflictMode = resolved;
+		}
+
 		const folderCache = new Map<string, Promise<string | null>>();
 
 		try {
@@ -977,9 +1043,15 @@
 			}
 
 			for (const group of grouped.values()) {
-				transferManager.enqueueUploads(group.files, targetWsId, group.targetParentId, () => {
-					loadNodes();
-				});
+				transferManager.enqueueUploads(
+					group.files,
+					targetWsId,
+					group.targetParentId,
+					() => {
+						loadNodes();
+					},
+					conflictMode
+				);
 			}
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Erro ao criar estrutura de pastas.');
@@ -1022,7 +1094,7 @@
 		}
 	}
 
-	function uploadFiles(fileList: FileList | File[]) {
+	async function uploadFiles(fileList: FileList | File[]) {
 		const files = Array.from(fileList);
 		if (files.length === 0) return;
 
@@ -1034,9 +1106,23 @@
 		}
 
 		const targetWsId = activeWsId || '';
-		transferManager.enqueueUploads(files, targetWsId, parentId, () => {
-			loadNodes();
-		});
+		const targetParentId = parentId;
+		const conflictMode = await resolveUploadConflicts(
+			targetWsId,
+			files.map((f) => ({ parentId: targetParentId, fileName: f.name })),
+			files.length
+		);
+		if (!conflictMode) return;
+
+		transferManager.enqueueUploads(
+			files,
+			targetWsId,
+			targetParentId,
+			() => {
+				loadNodes();
+			},
+			conflictMode
+		);
 	}
 
 	function downloadNode(node: StorageNode) {
@@ -1701,7 +1787,6 @@
 								: 'folder'}
 						{@const hasVisualThumb =
 							node.type === 'file' &&
-							!node.is_trashed &&
 							(cat === 'image' || cat === 'video')}
 						<div
 							data-node-id={node.id}
@@ -2276,4 +2361,13 @@
 			onClose={() => (playlistNodes = null)}
 		/>
 	{/await}
+{/if}
+
+{#if uploadConflictState}
+	<UploadConflictModal
+		duplicateCount={uploadConflictState.duplicateCount}
+		totalCount={uploadConflictState.totalCount}
+		conflictNames={uploadConflictState.conflictNames}
+		onResolve={(action) => uploadConflictState?.resolve(action)}
+	/>
 {/if}

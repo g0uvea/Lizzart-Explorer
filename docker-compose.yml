@@ -6,7 +6,7 @@ services:
       dockerfile: Dockerfile
     container_name: lizzart-explorer
     restart: unless-stopped
-    ports:
+    expose:
       # Exponha localmente ou atrás do seu proxy reverso (Nginx, Caddy, Traefik, Cloudflare Tunnel)
       - "3000:3000"
     environment:
