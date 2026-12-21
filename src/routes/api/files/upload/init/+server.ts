@@ -27,6 +27,10 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	const rawName = String(body.fileName || '').trim();
 	const totalBytes = Number(body.totalBytes ?? -1);
 	const fingerprint = String(body.fingerprint || '').trim().slice(0, 240);
+	const conflictMode: 'keep' | 'overwrite' | 'copy' =
+		body.conflictMode === 'overwrite' || body.conflictMode === 'copy'
+			? body.conflictMode
+			: 'keep';
 	const parentId =
 		typeof body.parentId === 'string' && body.parentId.trim() && body.parentId !== 'null'
 			? body.parentId.trim()
@@ -131,6 +135,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 		);
 	}
 
+	const cleanName = sanitizeFileName(rawName);
+
 	// Verify workspace quota (including active in-flight uploads) before starting a new upload session
 	const [wsRows] = await db.query<RowDataPacket[]>(
 		'SELECT quota_bytes, used_bytes FROM workspaces WHERE id = ? LIMIT 1',
@@ -145,17 +151,33 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 		 WHERE workspace_id = ? AND status = 'uploading' AND updated_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)`,
 		[workspaceId]
 	);
+	let existingBytes = 0;
+	if (conflictMode === 'overwrite') {
+		const [existingFileRows] = await db.query<RowDataPacket[]>(
+			`SELECT COALESCE(SUM(size_bytes), 0) AS existing_bytes
+			 FROM storage_nodes
+			 WHERE workspace_id = ?
+			   AND ((? IS NULL AND parent_id IS NULL) OR parent_id = ?)
+			   AND type = 'file'
+			   AND is_trashed = 0
+			   AND is_note = 0
+			   AND name = ?`,
+			[workspaceId, parentId, parentId, cleanName]
+		);
+		existingBytes = Number(existingFileRows[0]?.existing_bytes ?? 0);
+	}
 	const quotaBytes = Number(wsRows[0].quota_bytes ?? 0);
 	const usedBytes = Number(wsRows[0].used_bytes ?? 0);
 	const reservedBytes = Number(pendingRows[0]?.reserved_bytes ?? 0);
-	if (quotaBytes >= 0 && usedBytes + reservedBytes + totalBytes > quotaBytes) {
+	const effectiveQuotaDelta =
+		conflictMode === 'overwrite' ? Math.max(0, totalBytes - existingBytes) : totalBytes;
+	if (quotaBytes >= 0 && usedBytes + reservedBytes + effectiveQuotaDelta > quotaBytes) {
 		return json(
 			{ error: 'Espaço insuficiente na cota de armazenamento desta workspace (considerando uploads ativos).' },
 			{ status: 413 }
 		);
 	}
 
-	const cleanName = sanitizeFileName(rawName);
 	const mimeType = detectMimeType(
 		cleanName,
 		typeof body.mimeType === 'string' ? body.mimeType : undefined
