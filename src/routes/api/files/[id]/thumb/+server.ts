@@ -12,7 +12,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 	}
 
 	const { node, permission } = await getEffectivePermission(locals.user, params.id);
-	if (!node || !permission || node.type !== 'file' || !node.disk_path || node.is_trashed) {
+	if (!node || !permission || node.type !== 'file' || !node.disk_path) {
 		return new Response('Arquivo não encontrado.', { status: 404 });
 	}
 

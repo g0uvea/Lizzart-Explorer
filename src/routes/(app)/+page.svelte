@@ -1787,7 +1787,6 @@
 								: 'folder'}
 						{@const hasVisualThumb =
 							node.type === 'file' &&
-							!node.is_trashed &&
 							(cat === 'image' || cat === 'video')}
 						<div
 							data-node-id={node.id}
